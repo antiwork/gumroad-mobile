@@ -10,6 +10,13 @@ import { Text } from "@/components/ui/text";
 import { useAddRecentPurchase } from "@/components/library/use-recent-products";
 import { useAudioPlayerSync } from "@/components/use-audio-player-sync";
 import { assertDefined } from "@/lib/assert";
+import {
+  downloadAudioForOffline,
+  getDownloadedAudioUri,
+  hydrateAudioDownloads,
+  isAudioDownloaded,
+  subscribeToAudioDownloads,
+} from "@/lib/audio-downloads";
 import { orderAudioFilesForPlayback } from "@/lib/audio-playlist";
 import { productFileDownloadUrl } from "@/lib/download-url";
 import { env } from "@/lib/env";
@@ -99,6 +106,27 @@ export default function DownloadScreen() {
     [purchase?.file_data],
   );
   const showAudioFiles = audioFiles.length > 0;
+  const urlRedirectId = purchase?.url_redirect_external_id;
+  // Keyed off the purchase rather than the filtered list so the effect below does not see a new
+  // array identity (and re-sync) on every render.
+  const audioFileIds = useMemo(
+    () => (purchase?.file_data ?? []).filter((file) => file.filegroup === "audio").map((file) => file.id),
+    [purchase?.file_data],
+  );
+  const [downloadedAudioFileIds, setDownloadedAudioFileIds] = useState<ReadonlySet<string>>(new Set());
+
+  // Downloads survive cold launches, so the index is rebuilt from disk when the purchase opens and
+  // kept in sync while downloads land.
+  useEffect(() => {
+    if (!urlRedirectId) return;
+    hydrateAudioDownloads(urlRedirectId, audioFileIds);
+    const sync = () =>
+      setDownloadedAudioFileIds(
+        new Set(audioFileIds.filter((fileId) => isAudioDownloaded({ urlRedirectId, fileId }))),
+      );
+    sync();
+    return subscribeToAudioDownloads(sync);
+  }, [urlRedirectId, audioFileIds]);
 
   // Download URLs embed the url_redirect token, which can go stale by the time the user taps a
   // file (for example after the app sat backgrounded). Refetching the purchase yields a current
@@ -187,7 +215,9 @@ export default function DownloadScreen() {
       const allAudioFiles = purchase?.file_data?.filter((fileData) => fileData.filegroup === "audio") ?? [];
       const audioFileNamesById = new Map(allAudioFiles.map((file, index) => [file.id, audioFileNames[index]]));
       const allAudioTracks = orderAudioFilesForPlayback(allAudioFiles).map((fileData) => ({
-        uri: productFileDownloadUrl(token, fileData.id),
+        uri:
+          (urlRedirectId ? getDownloadedAudioUri({ urlRedirectId, fileId: fileData.id }) : null) ??
+          productFileDownloadUrl(token, fileData.id),
         resourceId: fileData.id,
         title: audioFileNamesById.get(fileData.id) ?? purchase?.name,
         urlRedirectId: purchase?.url_redirect_external_id,
@@ -204,7 +234,7 @@ export default function DownloadScreen() {
         tracks: allAudioTracks,
       });
     },
-    [activeResourceId, isPlaying, pauseAudio, playAudio, purchase, token, audioFileNames],
+    [activeResourceId, isPlaying, pauseAudio, playAudio, purchase, token, audioFileNames, urlRedirectId],
   );
 
   const handleNativeAudioFilePlay = useCallback(
@@ -294,6 +324,16 @@ export default function DownloadScreen() {
       }
 
       setIsDownloading(true);
+      if ((fileData?.filegroup === "audio" || message.payload.type === "audio") && urlRedirectId) {
+        // Episodes downloaded from the app stay in the app: exporting them to Files leaves the
+        // buyer managing mp3s instead of listening offline.
+        await downloadAudioForOffline(
+          { urlRedirectId, fileId: message.payload.resourceId },
+          productFileDownloadUrl(token, message.payload.resourceId),
+          () => refreshDownloadUrl(message.payload.resourceId),
+        );
+        return;
+      }
       const fallbackName = message.payload.extension
         ? `${message.payload.resourceId}.${message.payload.extension.toLowerCase()}`
         : message.payload.resourceId;
@@ -379,6 +419,7 @@ export default function DownloadScreen() {
             void handleNativeAudioFilePlay(id);
           }}
           activeResourceId={activeResourceId}
+          downloadedIds={downloadedAudioFileIds}
         />
       ) : null}
       <View className="bg-body-bg">

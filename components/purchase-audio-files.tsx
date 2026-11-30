@@ -14,10 +14,12 @@ export const PurchaseAudioFiles = ({
   files,
   onPlay,
   activeResourceId,
+  downloadedIds,
 }: {
   files: PurchaseAudioFile[];
   onPlay: (id: string) => void;
   activeResourceId: string | null;
+  downloadedIds?: ReadonlySet<string>;
 }) => {
   const [open, setOpen] = useState(false);
 
@@ -45,6 +47,7 @@ export const PurchaseAudioFiles = ({
             keyExtractor={(item) => item.id}
             renderItem={({ item }) => {
               const isActive = item.id === activeResourceId;
+              const isDownloaded = downloadedIds?.has(item.id) ?? false;
               return (
                 <Pressable
                   testID={`purchase-audio-file-${item.id}`}
@@ -60,6 +63,15 @@ export const PurchaseAudioFiles = ({
                   <Text className={cn("flex-1", isActive && "font-bold")} numberOfLines={2}>
                     {item.name ?? "Audio file"}
                   </Text>
+                  {isDownloaded ? (
+                    <LineIcon
+                      testID={`purchase-audio-file-${item.id}-offline`}
+                      name="check"
+                      size={18}
+                      className="text-foreground/60"
+                      accessibilityLabel="Downloaded for offline listening"
+                    />
+                  ) : null}
                 </Pressable>
               );
             }}

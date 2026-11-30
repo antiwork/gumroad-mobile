@@ -15,9 +15,16 @@ import { safeOpenURL } from "@/lib/open-url";
 import * as Sentry from "@sentry/react-native";
 import { File } from "expo-file-system";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
+import {
+  downloadAudioForOffline,
+  getDownloadedAudioUri,
+  hydrateAudioDownloads,
+  isAudioDownloaded,
+  subscribeToAudioDownloads,
+} from "@/lib/audio-downloads";
 import { shareFile } from "@/lib/share";
 import { Asset } from "expo-asset";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView as BaseWebView } from "react-native-webview";
@@ -103,6 +110,27 @@ export default function PostScreen() {
   const [bodyHeight, setBodyHeight] = useState(0);
   const [downloadingFileId, setDownloadingFileId] = useState<string | null>(null);
   const [fontFaces, setFontFaces] = useState("");
+  const urlRedirectId = post?.url_redirect_external_id;
+  // Keyed off the post rather than the filtered list so the effect below does not see a new array
+  // identity (and re-sync) on every render.
+  const audioFileIds = useMemo(
+    () => (post?.files_data ?? []).filter(isAudioFile).map((file) => file.id),
+    [post?.files_data],
+  );
+  const [downloadedAudioFileIds, setDownloadedAudioFileIds] = useState<ReadonlySet<string>>(new Set());
+
+  // Downloads survive cold launches, so the index is rebuilt from disk when the post opens and kept
+  // in sync while downloads land.
+  useEffect(() => {
+    if (!urlRedirectId) return;
+    hydrateAudioDownloads(urlRedirectId, audioFileIds);
+    const sync = () =>
+      setDownloadedAudioFileIds(
+        new Set(audioFileIds.filter((fileId) => isAudioDownloaded({ urlRedirectId, fileId }))),
+      );
+    sync();
+    return subscribeToAudioDownloads(sync);
+  }, [urlRedirectId, audioFileIds]);
 
   const [foreground, bodyBg, fontFamily] = useCSSVariable(["--color-foreground", "--color-body-bg", "--font-sans"]);
 
@@ -149,16 +177,22 @@ export default function PostScreen() {
       const file = post.files_data?.find((f) => f.id === fileId);
       if (!file) throw new Error("File metadata not found");
       const urlRedirectExternalId = post.url_redirect_external_id;
+      const downloadUrl = productFileDownloadUrl(purchase.url_redirect_token, fileId);
+      // A stale url_redirect token 404s; refetching the purchase yields a current one.
+      const refreshUrl = async () => {
+        const detail = await fetchPurchaseDetail(urlRedirectExternalId, assertDefined(accessToken));
+        return productFileDownloadUrl(detail.product.url_redirect_token, fileId);
+      };
+      if (isAudioFile(file)) {
+        // Episodes downloaded from the app stay in the app: exporting them to Files leaves the
+        // buyer managing mp3s instead of listening offline.
+        await downloadAudioForOffline({ urlRedirectId: urlRedirectExternalId, fileId }, downloadUrl, refreshUrl);
+        return;
+      }
       const downloadedFile = await downloadFileWithRetry(
-        productFileDownloadUrl(purchase.url_redirect_token, fileId),
+        downloadUrl,
         cacheFileDestination(fileId, file.name),
-        {
-          // A stale url_redirect token 404s; refetching the purchase yields a current one.
-          refreshUrl: async () => {
-            const detail = await fetchPurchaseDetail(urlRedirectExternalId, assertDefined(accessToken));
-            return productFileDownloadUrl(detail.product.url_redirect_token, fileId);
-          },
-        },
+        { refreshUrl },
       );
       await shareFile(downloadedFile.uri);
     } catch (error) {
@@ -177,8 +211,11 @@ export default function PostScreen() {
       }
       if (!post?.url_redirect_external_id || !purchase?.url_redirect_token) return;
       const allAudioFiles = post.files_data?.filter(isAudioFile) ?? [];
+      const urlRedirectExternalId = post.url_redirect_external_id;
       const tracks = allAudioFiles.map((f) => ({
-        uri: productFileDownloadUrl(purchase.url_redirect_token, f.id),
+        uri:
+          getDownloadedAudioUri({ urlRedirectId: urlRedirectExternalId, fileId: f.id }) ??
+          productFileDownloadUrl(purchase.url_redirect_token, f.id),
         resourceId: f.id,
         title: f.name ?? post.name,
         urlRedirectId: post.url_redirect_external_id,
@@ -316,8 +353,19 @@ export default function PostScreen() {
                   <View className="flex-row items-center gap-3">
                     <LineIcon name={fileIconName(mediaType)} size={20} className="text-foreground" />
                     <View className="flex-1">
-                      <Text numberOfLines={1}>{fileName}</Text>
-                      {extension ? <Text>{extension.toUpperCase()}</Text> : null}
+                      <Text numberOfLines={2}>{fileName}</Text>
+                      <View className="flex-row items-center gap-1">
+                        {extension ? <Text>{extension.toUpperCase()}</Text> : null}
+                        {downloadedAudioFileIds.has(file.id) ? (
+                          <LineIcon
+                            testID={`post-file-${file.id}-offline`}
+                            name="check"
+                            size={14}
+                            className="text-foreground/60"
+                            accessibilityLabel="Downloaded for offline listening"
+                          />
+                        ) : null}
+                      </View>
                     </View>
                   </View>
                   <View className="flex-row gap-2 self-end">

@@ -4,7 +4,7 @@ import { Directory, File, Paths } from "expo-file-system";
 const MAX_FILE_NAME_LENGTH = 200;
 const UNSAFE_FILE_NAME_CHARS = /[/\\:*?"<>|%#[\]{}^`]/g;
 
-const sanitizeFileName = (name: string) => {
+export const sanitizeFileName = (name: string) => {
   const cleaned = name.replace(UNSAFE_FILE_NAME_CHARS, "_").trim();
   if (cleaned.length <= MAX_FILE_NAME_LENGTH) return cleaned || "file";
   const dotIndex = cleaned.lastIndexOf(".");
