@@ -1,6 +1,6 @@
 import { Text } from "@/components/ui/text";
 import { useRouter } from "expo-router";
-import { TouchableOpacity } from "react-native";
+import { Platform, TouchableOpacity } from "react-native";
 
 export const HeaderCloseButton = () => {
   const router = useRouter();
@@ -9,7 +9,7 @@ export const HeaderCloseButton = () => {
       accessibilityRole="button"
       accessibilityLabel="Close"
       onPress={() => router.back()}
-      className="ml-3"
+      className={Platform.OS === "android" ? "mr-4 ml-3" : "ml-3"}
     >
       <Text className="font-sans text-white">Close</Text>
     </TouchableOpacity>
