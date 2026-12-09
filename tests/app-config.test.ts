@@ -24,6 +24,10 @@ describe("app.config", () => {
     ]);
   });
 
+  it("turns on R8 for Android release builds, which Play requires for apps over 10 MB of DEX", () => {
+    expect(config.plugins).toContain("./plugins/android-release-optimization");
+  });
+
   it("declares the light, dark and tinted iOS icons so prebuild writes all three asset appearances", () => {
     expect(config.ios?.icon).toEqual({
       light: "./assets/images/icon.png",

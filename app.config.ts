@@ -47,6 +47,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   plugins: [
     "./plugins/gradle-memory",
+    "./plugins/android-release-optimization",
     "./plugins/android-large-heap",
     "./plugins/android-portrait-orientation",
     "./plugins/ios-pod-deployment-target",
