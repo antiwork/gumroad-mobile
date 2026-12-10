@@ -65,6 +65,30 @@ describe("sentry beforeSend", () => {
         errorEvent([{ type: "RequestError", value: "Request failed: 429 <!DOCTYPE HTML><html>" }]),
       ],
       [
+        "DNS resolution error page from the edge on a 409 (gumroad-to issue 7893574073)",
+        errorEvent([
+          {
+            type: "RequestError",
+            value:
+              'Request failed: 409 <!doctype html>\n<html class="no-js" lang="en-US"> <head> <title>DNS resolution error | api.gumroad.com | Cloudflare</title>',
+          },
+          {
+            type: "RequestError",
+            value:
+              '<div class="p-0" id="cf-error-details"> <h1> <span data-translate="error">Error</span> <span>1001</span></div>',
+          },
+        ]),
+      ],
+      [
+        "edge error page on a status other than 429 or 409",
+        errorEvent([
+          {
+            type: "RequestError",
+            value: 'Request failed: 520 <!doctype html><html><div id="cf-error-details">Web server is down</div>',
+          },
+        ]),
+      ],
+      [
         "whatwg-fetch timeout variant (gumroad-to issue 7375667799)",
         errorEvent([{ type: "TypeError", value: "Network request timed out" }]),
       ],
@@ -189,6 +213,21 @@ describe("sentry beforeSend", () => {
       [
         "plain 500 from the API (possible malformed request built by the app)",
         errorEvent([{ type: "Error", value: "Request failed: 500" }]),
+      ],
+      [
+        "500 carrying an edge error page (a 500 is never filtered, even from the edge)",
+        errorEvent([
+          {
+            type: "RequestError",
+            value: 'Request failed: 500 <!doctype html><html><div id="cf-error-details">Error 1001</div>',
+          },
+        ]),
+      ],
+      [
+        "HTML error body that is not a Cloudflare error page",
+        errorEvent([
+          { type: "RequestError", value: "Request failed: 409 <!doctype html><html><body>Conflict</body></html>" },
+        ]),
       ],
       [
         "our own API rate limit (JSON body carrying retry_after)",

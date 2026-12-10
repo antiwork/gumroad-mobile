@@ -74,12 +74,22 @@ const STALE_BLOB_MARKERS = ["Unable to resolve data for blob", "The specified bl
 // the app can surface as a 500, and those need eyes.
 const GATEWAY_ERROR_MARKERS = ["Request failed: 502", "Request failed: 503", "Request failed: 504"];
 
-// A 429 whose body is an HTML page did not come from the Gumroad API — the API answers in JSON.
-// That is a Cloudflare edge block (error 1015, the calling IP temporarily banned): nothing the app
-// can fix, and one banned device repeats it on every media-location sync tick. Our own rate limits
-// still arrive as JSON with retry_after and keep reporting.
+// A non-JSON error body did not come from the Gumroad API — the API answers in JSON. Cloudflare
+// serves its own error page instead when the problem is at the edge: error 1015 (the calling IP
+// temporarily banned, served as HTTP 429) and error 1001 (DNS resolution for the API host, served
+// as HTTP 409). Neither is something the app can fix, and one affected device repeats it on every
+// media-location sync tick. Our own rate limits still arrive as JSON with retry_after and keep
+// reporting.
 // https://gumroad-to.sentry.io/issues/7387155281/
+// https://gumroad-to.sentry.io/issues/7893574073/
 const EDGE_BLOCK_PATTERN = /Request failed: 429\s*<!doctype html/i;
+
+// The same class on any other status the edge answers with, matched on the page Cloudflare serves
+// rather than on the status: the status varies with the edge fault (409 for DNS resolution, 1033
+// for a tunnel, 52x for an origin timeout), while `cf-error-details` is Cloudflare's own markup and
+// never appears in a Gumroad API response. A plain 500 stays out: a malformed request built by the
+// app can surface as one and needs eyes.
+const EDGE_ERROR_PAGE_PATTERN = /Request failed: (?!500\b)\d{3}\s*<!doctype html[\s\S]*?cf-error-details/i;
 
 const hasAppFrames = (event: ErrorEvent) =>
   (event.exception?.values ?? []).some((value) => (value.stacktrace?.frames ?? []).some((frame) => frame.in_app));
@@ -102,6 +112,7 @@ const isNonActionableError = (event: ErrorEvent) => {
   if (STALE_BLOB_MARKERS.some((marker) => text.includes(marker)) && !hasAppFrames(event)) return true;
   if (GATEWAY_ERROR_MARKERS.some((marker) => text.includes(marker))) return true;
   if (EDGE_BLOCK_PATTERN.test(text)) return true;
+  if (EDGE_ERROR_PAGE_PATTERN.test(text)) return true;
   return (
     DOWNLOAD_CONTEXT_MARKERS.some((marker) => text.includes(marker)) &&
     NATIVE_NETWORK_MARKERS.some((marker) => text.includes(marker))
