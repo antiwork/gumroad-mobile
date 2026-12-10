@@ -9,7 +9,7 @@ import { useRefToLatest } from "@/components/use-ref-to-latest";
 import { fetchPurchaseDetail } from "@/components/library/use-purchases";
 import { useAuth } from "@/lib/auth-context";
 import { productFileDownloadUrl } from "@/lib/download-url";
-import { cacheFileDestination, downloadFileWithRetry } from "@/lib/file-utils";
+import { cacheFileDestination, downloadFileWithRetry, FileUnavailableError } from "@/lib/file-utils";
 import { updateMediaLocation } from "@/lib/media-location";
 import * as Sharing from "expo-sharing";
 import * as Sentry from "@sentry/react-native";
@@ -52,6 +52,7 @@ export default function PdfViewerScreen() {
   const [pdfKey, setPdfKey] = useState(0);
   const [cachedUri, setCachedUri] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState(false);
+  const [fileUnavailable, setFileUnavailable] = useState(false);
   const [isDownloading, setIsDownloading] = useState(true);
 
   const downloadDestination = useCallback(
@@ -83,6 +84,7 @@ export default function PdfViewerScreen() {
   const downloadPdf = useCallback(() => {
     let cancelled = false;
     setDownloadError(false);
+    setFileUnavailable(false);
     setCachedUri(null);
     setIsDownloading(true);
     downloadPdfFile()
@@ -93,6 +95,7 @@ export default function PdfViewerScreen() {
         if (!cancelled) {
           console.error("Error downloading PDF", e);
           setDownloadError(true);
+          setFileUnavailable(e instanceof FileUnavailableError);
         }
       })
       .finally(() => {
@@ -208,7 +211,14 @@ export default function PdfViewerScreen() {
           ),
         }}
       />
-      {pdfError || downloadError ? (
+      {downloadError && fileUnavailable ? (
+        <View className="flex-1 items-center justify-center gap-4 px-8">
+          <Text className="text-center text-lg text-foreground">
+            This PDF isn&apos;t available in the app. Open the product on gumroad.com, or contact the seller if it
+            doesn&apos;t open there.
+          </Text>
+        </View>
+      ) : pdfError || downloadError ? (
         <View className="flex-1 items-center justify-center gap-4 px-8">
           <Text className="text-center text-lg text-foreground">
             Unable to load this PDF. The file may be temporarily unavailable.

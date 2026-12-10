@@ -15,6 +15,7 @@ jest.mock("@/lib/open-url", () => ({
 }));
 
 const mockRouterPush = jest.fn();
+const mockInjectJavaScript = jest.fn();
 
 jest.mock("expo-router", () => ({
   Stack: {
@@ -73,7 +74,7 @@ jest.mock("@/components/styled", () => {
   const { View } = require("react-native");
   return {
     StyledWebView: React.forwardRef(function MockWebView(props: Record<string, unknown>, ref: unknown) {
-      React.useImperativeHandle(ref, () => ({ postMessage: jest.fn() }));
+      React.useImperativeHandle(ref, () => ({ postMessage: jest.fn(), injectJavaScript: mockInjectJavaScript }));
       return React.createElement(View, { testID: "purchase-webview", ...props });
     }),
   };
@@ -248,6 +249,56 @@ describe("DownloadScreen", () => {
 
     expect(mockPauseAudio).not.toHaveBeenCalled();
     expect(mockPlayAudio).toHaveBeenCalledWith(expect.objectContaining({ resourceId: "ep1" }));
+  });
+
+  describe("reading a PDF", () => {
+    const sendPdfReadTap = async (resourceId: string) => {
+      const onMessage = screen.getByTestId("purchase-webview").props.onMessage as (event: {
+        nativeEvent: { data: string };
+      }) => Promise<void>;
+      await onMessage({
+        nativeEvent: {
+          data: JSON.stringify({ type: "click", payload: { resourceId, extension: "PDF", isDownload: false } }),
+        },
+      });
+    };
+
+    const purchaseWithPdf = (file: Record<string, unknown>) => ({
+      name: "Book",
+      purchase_id: "purchase-1",
+      url_redirect_external_id: "redirect-1",
+      file_data: [{ id: "pdf1", name: "Book.pdf", filegroup: "document", ...file }],
+    });
+
+    it("opens a downloadable PDF in the native viewer", async () => {
+      mockUsePurchase.mockReturnValue(
+        purchaseWithPdf({ download_url: "https://api.example.com/mobile/url_redirects/download/test-token/pdf1" }),
+      );
+      render(<DownloadScreen />);
+
+      await sendPdfReadTap("pdf1");
+
+      expect(mockRouterPush).toHaveBeenCalledWith(
+        expect.objectContaining({
+          pathname: "/pdf-viewer",
+          params: expect.objectContaining({ productFileId: "pdf1" }),
+        }),
+      );
+      expect(mockInjectJavaScript).not.toHaveBeenCalled();
+    });
+
+    it("opens a stream-only PDF in the web reader inside the purchase WebView", async () => {
+      mockUsePurchase.mockReturnValue(purchaseWithPdf({}));
+      render(<DownloadScreen />);
+
+      await sendPdfReadTap("pdf1");
+
+      expect(mockRouterPush).not.toHaveBeenCalled();
+      expect(mockInjectJavaScript).toHaveBeenCalledWith(
+        'window.location.assign("https://example.com/read/test-token/pdf1"); true;',
+      );
+      expect(getShouldStart()({ url: "https://example.com/read/test-token/pdf1", navigationType: "other" })).toBe(true);
+    });
   });
 
   describe("opening a video", () => {

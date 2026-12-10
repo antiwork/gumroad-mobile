@@ -24,6 +24,12 @@ export const isWebBuildPlayerUrl = (url: string, token: string) => gumroadPathna
 
 export const isWebBuildContentPageUrl = (url: string, token: string) => gumroadPathname(url) === `/d/${token}`;
 
+export const webReaderUrl = (token: string, productFileId: string) =>
+  new URL(
+    `/read/${encodeURIComponent(token)}/${encodeURIComponent(productFileId)}`,
+    env.EXPO_PUBLIC_GUMROAD_URL,
+  ).toString();
+
 export const buildAuthenticatedWebViewUrl = (
   path: string,
   accessToken: string,

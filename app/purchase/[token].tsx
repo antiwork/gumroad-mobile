@@ -18,7 +18,7 @@ import { safeOpenURL } from "@/lib/open-url";
 import { shareFile } from "@/lib/share";
 import { useWebViewSession } from "@/lib/use-webview-session";
 import { WEBVIEW_STALL_TIMEOUT_MS } from "@/lib/webview-stall";
-import { buildAuthenticatedWebViewUrl, isWebBuildPlayerUrl } from "@/lib/webview-url";
+import { buildAuthenticatedWebViewUrl, isWebBuildPlayerUrl, webReaderUrl } from "@/lib/webview-url";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as Sentry from "@sentry/react-native";
@@ -252,6 +252,12 @@ export default function DownloadScreen() {
       }
 
       if (message.payload.extension === "PDF" && !message.payload.isDownload) {
+        // A file the seller made stream-only has no download_url, and the native viewer needs a download.
+        if (fileData && !fileData.download_url) {
+          const readerUrl = JSON.stringify(webReaderUrl(token, message.payload.resourceId));
+          webViewRef.current?.injectJavaScript(`window.location.assign(${readerUrl}); true;`);
+          return;
+        }
         router.push({
           pathname: "/pdf-viewer",
           params: {
