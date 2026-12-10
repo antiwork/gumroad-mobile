@@ -218,6 +218,19 @@ describe("PdfViewerScreen", () => {
     expect(screen.queryByTestId("pdf-component")).toBeNull();
   });
 
+  it("says the PDF is not available in the app when the download still 404s after a retry", async () => {
+    const { File } = require("expo-file-system");
+    File.downloadFileAsync
+      .mockRejectedValueOnce(new Error("response has status: 404"))
+      .mockRejectedValueOnce(new Error("response has status: 404"));
+
+    renderWithProviders();
+
+    await waitFor(() => expect(screen.getByText(/isn't available in the app/)).toBeTruthy());
+    expect(screen.queryByText("Try Again")).toBeNull();
+    expect(screen.queryByText(/temporarily unavailable/)).toBeNull();
+  });
+
   it("ignores stale retry failures after a newer retry succeeds", async () => {
     const { File } = require("expo-file-system");
     const slowFailure = deferred<{ uri: string }>();
