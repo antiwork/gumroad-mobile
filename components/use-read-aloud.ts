@@ -11,7 +11,7 @@ import TrackPlayer from "react-native-track-player";
 const KEEP_AWAKE_TAG = "read-aloud";
 const PAGE_TURN_SETTLE_MS = 400;
 const MAX_BLANK_PAGES = 20;
-const SPEECH_START_TIMEOUT_MS = 15_000;
+const SPEECH_START_TIMEOUT_MS = 30_000;
 
 export type ReadAloudStatus = "idle" | "loading" | "playing" | "paused";
 export type ReadAloudProblem = "no-text" | "failed";

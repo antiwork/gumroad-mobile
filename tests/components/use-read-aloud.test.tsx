@@ -177,7 +177,7 @@ describe("useReadAloud", () => {
     await flush();
     expect(result.current.status).toBe("loading");
 
-    await act(async () => void (await jest.advanceTimersByTimeAsync(15_000)));
+    await act(async () => void (await jest.advanceTimersByTimeAsync(30_000)));
     expect(result.current).toMatchObject({ status: "idle", problem: "failed" });
     expect(Speech.stop).toHaveBeenCalled();
   });
