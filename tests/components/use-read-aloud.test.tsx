@@ -1,0 +1,232 @@
+import { useReadAloud } from "@/components/use-read-aloud";
+import { endSpeechAudio, extractPageText, startSpeechAudio } from "@/modules/pdf-text";
+import { act, renderHook } from "@testing-library/react-native";
+import * as Speech from "expo-speech";
+import { AppState, Platform } from "react-native";
+import TrackPlayer from "react-native-track-player";
+
+type SpeechCallbacks = { language?: string; onStart: () => void; onDone: () => void; onError: (e: Error) => void };
+
+let mockPages: string[] = [];
+let mockCurrentSpeech: { text: string; options: SpeechCallbacks & { onStopped: () => void } } | null = null;
+
+jest.mock("@/modules/pdf-text", () => ({
+  extractPageText: jest.fn(async (_uri: string, page: number) => ({ text: mockPages[page], language: "en" })),
+  startSpeechAudio: jest.fn(async () => {}),
+  endSpeechAudio: jest.fn(async () => {}),
+}));
+jest.mock("expo-speech", () => ({
+  speak: jest.fn((text, options) => {
+    mockCurrentSpeech = { text, options };
+    options.onStart();
+  }),
+  stop: jest.fn(async () => {
+    const stopped = mockCurrentSpeech;
+    mockCurrentSpeech = null;
+    stopped?.options.onStopped();
+  }),
+}));
+jest.mock("expo-keep-awake", () => ({
+  activateKeepAwakeAsync: jest.fn(async () => {}),
+  deactivateKeepAwake: jest.fn(async () => {}),
+}));
+jest.mock("react-native-track-player", () => ({ __esModule: true, default: { pause: jest.fn(async () => {}) } }));
+jest.mock("@sentry/react-native", () => ({ captureException: jest.fn() }));
+
+const flush = () => act(async () => void (await jest.advanceTimersByTimeAsync(0)));
+const settlePageTurn = () => act(async () => void (await jest.advanceTimersByTimeAsync(500)));
+const finishPassage = async () => {
+  await act(async () => {
+    const finished = mockCurrentSpeech;
+    mockCurrentSpeech = null;
+    finished!.options.onDone();
+    await jest.advanceTimersByTimeAsync(0);
+  });
+};
+const long = (name: string) => `${name} ${"word ".repeat(40)}ends here.`;
+
+const setup = ({ followsPageTurns = true, currentPage = 1 } = {}) => {
+  const onPageChange = jest.fn();
+  const props = (page: number) => ({
+    uri: "file:///book.pdf",
+    currentPage: page,
+    totalPages: mockPages.length,
+    followsPageTurns,
+    onPageChange,
+  });
+  const hook = renderHook(useReadAloud, { initialProps: props(currentPage) });
+  return { ...hook, onPageChange, showPage: (page: number) => hook.rerender(props(page)) };
+};
+
+describe("useReadAloud", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.clearAllMocks();
+    mockCurrentSpeech = null;
+    mockPages = ["Page one.", "Page two.", "Page three."];
+  });
+  afterEach(() => jest.useRealTimers());
+
+  it("reads the visible page in its language, after pausing other audio", async () => {
+    const { result } = setup({ currentPage: 2 });
+    act(() => result.current.play());
+    await flush();
+
+    expect(TrackPlayer.pause).toHaveBeenCalled();
+    expect(startSpeechAudio).toHaveBeenCalled();
+    expect(mockCurrentSpeech).toMatchObject({ text: "Page two.", options: { language: "en" } });
+    expect(result.current).toMatchObject({ status: "playing", readingPage: 2 });
+  });
+
+  it("turns the page at its end, and stops after the last one", async () => {
+    const { result, onPageChange, showPage } = setup({ currentPage: 2 });
+    act(() => result.current.play());
+    await flush();
+    await finishPassage();
+
+    expect(onPageChange).toHaveBeenCalledWith(3);
+    showPage(3);
+    await settlePageTurn();
+    expect(mockCurrentSpeech?.text).toBe("Page three.");
+    expect(Speech.speak).toHaveBeenCalledTimes(2);
+
+    await finishPassage();
+    expect(result.current).toMatchObject({ status: "idle", readingPage: null, problem: null });
+    expect(endSpeechAudio).toHaveBeenCalled();
+  });
+
+  it("resumes at the passage where it was paused", async () => {
+    mockPages = [`${long("First")} ${long("Second")}`];
+    const { result } = setup();
+    act(() => result.current.play());
+    await flush();
+    await finishPassage();
+    expect(mockCurrentSpeech?.text).toMatch(/^Second/);
+
+    act(() => result.current.pause());
+    await flush();
+    expect(mockCurrentSpeech).toBeNull();
+    expect(result.current.status).toBe("paused");
+
+    act(() => result.current.play());
+    await flush();
+    expect(mockCurrentSpeech?.text).toMatch(/^Second/);
+  });
+
+  it("follows the reader to another page when pages turn one at a time", async () => {
+    const { result, showPage } = setup();
+    act(() => result.current.play());
+    await flush();
+    showPage(3);
+    await settlePageTurn();
+    expect(mockCurrentSpeech?.text).toBe("Page three.");
+    expect(result.current.readingPage).toBe(3);
+  });
+
+  it("keeps its place while the reader scrolls elsewhere, and does not pull them back", async () => {
+    const { result, showPage, onPageChange } = setup({ followsPageTurns: false });
+    act(() => result.current.play());
+    await flush();
+    showPage(3);
+    await settlePageTurn();
+    expect(mockCurrentSpeech?.text).toBe("Page one.");
+
+    await finishPassage();
+    expect(mockCurrentSpeech?.text).toBe("Page two.");
+    expect(onPageChange).not.toHaveBeenCalled();
+  });
+
+  it("skips pages without text", async () => {
+    mockPages = ["", " ", "Chapter one."];
+    const { result, onPageChange } = setup();
+    act(() => result.current.play());
+    await flush();
+    expect(mockCurrentSpeech?.text).toBe("Chapter one.");
+    expect(onPageChange).toHaveBeenCalledWith(3);
+  });
+
+  it("says when there is no text to read", async () => {
+    mockPages = ["", ""];
+    const { result } = setup();
+    act(() => result.current.play());
+    await flush();
+    expect(result.current).toMatchObject({ status: "idle", problem: "no-text" });
+    expect(Speech.speak).not.toHaveBeenCalled();
+
+    act(() => result.current.dismissProblem());
+    expect(result.current.problem).toBeNull();
+  });
+
+  it("reports a speech or extraction failure", async () => {
+    const { result } = setup();
+    act(() => result.current.play());
+    await flush();
+    await act(async () => mockCurrentSpeech!.options.onError(new Error("engine")));
+    expect(result.current).toMatchObject({ status: "idle", problem: "failed" });
+
+    jest.mocked(extractPageText).mockRejectedValueOnce(new Error("bad file"));
+    act(() => result.current.play());
+    await flush();
+    expect(result.current).toMatchObject({ status: "idle", problem: "failed" });
+  });
+
+  it("reports a failure when speech never starts", async () => {
+    jest.mocked(Speech.speak).mockImplementationOnce(() => {});
+    const { result } = setup();
+    act(() => result.current.play());
+    await flush();
+    expect(result.current.status).toBe("loading");
+
+    await act(async () => void (await jest.advanceTimersByTimeAsync(15_000)));
+    expect(result.current).toMatchObject({ status: "idle", problem: "failed" });
+    expect(Speech.stop).toHaveBeenCalled();
+  });
+
+  it("keeps reading a passage that takes longer than the start limit", async () => {
+    const { result } = setup();
+    act(() => result.current.play());
+    await flush();
+    await act(async () => void (await jest.advanceTimersByTimeAsync(60_000)));
+    expect(result.current).toMatchObject({ status: "playing", problem: null });
+  });
+
+  it("does not start speaking when stopped while the page text loads", async () => {
+    let finishExtraction!: (page: { text: string; language: string }) => void;
+    jest.mocked(extractPageText).mockReturnValueOnce(new Promise((resolve) => (finishExtraction = resolve)));
+    const { result } = setup();
+    act(() => result.current.play());
+    await flush();
+    act(() => result.current.stop());
+    await act(async () => finishExtraction({ text: "Too late.", language: "en" }));
+    expect(startSpeechAudio).not.toHaveBeenCalled();
+    expect(Speech.speak).not.toHaveBeenCalled();
+    expect(result.current.status).toBe("idle");
+  });
+
+  it("silences speech when the reader closes, and leaves other audio alone when nothing was read", async () => {
+    setup().unmount();
+    await flush();
+    expect(endSpeechAudio).not.toHaveBeenCalled();
+
+    const { result, unmount } = setup();
+    act(() => result.current.play());
+    await flush();
+    unmount();
+    await flush();
+    expect(mockCurrentSpeech).toBeNull();
+    expect(endSpeechAudio).toHaveBeenCalledTimes(1);
+  });
+
+  it("pauses on Android when the app goes to the background", async () => {
+    const platform = jest.replaceProperty(Platform, "OS", "android");
+    const listen = jest.spyOn(AppState, "addEventListener");
+    const { result } = setup();
+    act(() => result.current.play());
+    await flush();
+    act(() => listen.mock.calls.at(-1)![1]("background"));
+    await flush();
+    expect(result.current.status).toBe("paused");
+    platform.restore();
+    listen.mockRestore();
+  });
+});

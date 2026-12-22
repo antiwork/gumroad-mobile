@@ -1,0 +1,65 @@
+package expo.modules.pdftext
+
+import android.content.Context
+import android.net.Uri
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.view.textclassifier.TextClassificationManager
+import android.view.textclassifier.TextLanguage
+import expo.modules.kotlin.exception.CodedException
+import expo.modules.kotlin.exception.Exceptions
+import expo.modules.kotlin.functions.Coroutine
+import expo.modules.kotlin.modules.Module
+import expo.modules.kotlin.modules.ModuleDefinition
+import io.legere.pdfiumandroid.PdfiumCore
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+class PdfTextModule : Module() {
+  private val context: Context
+    get() = appContext.reactContext ?: throw Exceptions.AppContextLost()
+
+  override fun definition() = ModuleDefinition {
+    Name("PdfText")
+
+    AsyncFunction("extractPage") Coroutine { filePath: String, page: Int ->
+      withContext(Dispatchers.IO) {
+        val text = readPageText(filePath, page)
+        mapOf("text" to text, "language" to detectLanguage(text))
+      }
+    }
+
+    AsyncFunction("startSpeechAudio") { }
+
+    AsyncFunction("endSpeechAudio") { }
+  }
+
+  private fun readPageText(filePath: String, page: Int): String {
+    val file = File(if (filePath.startsWith("file://")) Uri.parse(filePath).path!! else filePath)
+    if (!file.exists()) {
+      throw CodedException("ERR_PDF_OPEN", "Could not open the PDF", null)
+    }
+
+    return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
+      PdfiumCore().newDocument(descriptor).use { document ->
+        if (page < 0 || page >= document.getPageCount()) {
+          throw CodedException("ERR_PDF_PAGE", "Page $page not found in PDF", null)
+        }
+        document.openPage(page).use { pdfPage ->
+          pdfPage.openTextPage().use { textPage ->
+            val length = textPage.textPageCountChars()
+            if (length > 0) textPage.textPageGetText(0, length) ?: "" else ""
+          }
+        }
+      }
+    }
+  }
+
+  private fun detectLanguage(text: String): String? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || text.isBlank()) return null
+    val classifier = context.getSystemService(TextClassificationManager::class.java)?.textClassifier ?: return null
+    val detected = classifier.detectLanguage(TextLanguage.Request.Builder(text).build())
+    return if (detected.localeHypothesisCount > 0) detected.getLocale(0).language else null
+  }
+}

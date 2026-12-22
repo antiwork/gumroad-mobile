@@ -71,7 +71,29 @@ jest.mock("@/components/pdf-navigation-sheet", () => ({
   PdfNavigationSheet: () => null,
 }));
 
+jest.mock("@/modules/pdf-text", () => ({
+  extractPageText: jest.fn(async (_uri: string, page: number) => ({
+    text: `Text of page ${page + 1}.`,
+    language: "en",
+  })),
+  startSpeechAudio: jest.fn(async () => {}),
+  endSpeechAudio: jest.fn(async () => {}),
+}));
+
+jest.mock("expo-speech", () => ({
+  speak: jest.fn((_text: string, options: { onStart: () => void }) => options.onStart()),
+  stop: jest.fn(async () => {}),
+}));
+
+jest.mock("expo-keep-awake", () => ({
+  activateKeepAwakeAsync: jest.fn(async () => {}),
+  deactivateKeepAwake: jest.fn(async () => {}),
+}));
+
+jest.mock("react-native-track-player", () => ({ __esModule: true, default: { pause: jest.fn(async () => {}) } }));
+
 let mockOnError: ((e: unknown) => void) | null = null;
+let mockPdfProps: Record<string, any> = {};
 const mockPdfMount = jest.fn();
 const mockPdfUnmount = jest.fn();
 
@@ -99,6 +121,7 @@ jest.mock("react-native-pdf", () => {
     __esModule: true,
     default: forwardRef((props: Record<string, unknown>, _ref: unknown) => {
       mockOnError = props.onError as any;
+      mockPdfProps = props;
       useEffect(() => {
         mockPdfMount();
         return () => mockPdfUnmount();
@@ -159,6 +182,39 @@ describe("PdfViewerScreen", () => {
     expect(screen.getByTestId("pdf-component").props.accessibilityLabel).toBe("single");
     expect(mockPdfMount).toHaveBeenCalledTimes(3);
     expect(mockPdfUnmount).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads the open page aloud and stops", async () => {
+    const Speech = require("expo-speech");
+    renderWithProviders();
+    await act(async () => {});
+    expect(screen.queryByLabelText("Read aloud")).toBeNull();
+
+    act(() => {
+      mockPdfProps.onLoadComplete(5, "", {}, []);
+      mockPdfProps.onPageChanged(3);
+    });
+    fireEvent.press(screen.getByLabelText("Read aloud"));
+    await act(async () => {});
+
+    expect(Speech.speak).toHaveBeenCalledWith("Text of page 3.", expect.objectContaining({ language: "en" }));
+    expect(screen.getByLabelText("Pause reading")).toBeTruthy();
+
+    fireEvent.press(screen.getByLabelText("Stop reading"));
+    await act(async () => {});
+    expect(screen.getByLabelText("Read aloud")).toBeTruthy();
+  });
+
+  it("stays on the current page when the view mode changes", async () => {
+    renderWithProviders();
+    await act(async () => {});
+    act(() => {
+      mockPdfProps.onLoadComplete(5, "", {}, []);
+      mockPdfProps.onPageChanged(4);
+    });
+    fireEvent.press(screen.getByLabelText("View mode"));
+    fireEvent.press(screen.getByText("Continuous"));
+    expect(mockPdfProps.page).toBe(4);
   });
 
   it("shows error view with Try Again button when PDF fails to load", async () => {
