@@ -1,6 +1,6 @@
 import { useRefToLatest } from "@/components/use-ref-to-latest";
 import { toPassages } from "@/lib/read-aloud-text";
-import { endSpeechAudio, extractPageText, startSpeechAudio } from "@/modules/pdf-text";
+import { addSpeechAudioLostListener, endSpeechAudio, extractPageText, startSpeechAudio } from "@/modules/pdf-text";
 import * as Sentry from "@sentry/react-native";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import * as Speech from "expo-speech";
@@ -192,7 +192,11 @@ export const useReadAloud = ({
     const subscription = AppState.addEventListener("change", (state) => {
       if (state === "background") pause();
     });
-    return () => subscription.remove();
+    const audioLost = addSpeechAudioLostListener(pause);
+    return () => {
+      subscription.remove();
+      audioLost.remove();
+    };
   }, [isActive, pause]);
 
   useEffect(() => stop, [uri, stop]);

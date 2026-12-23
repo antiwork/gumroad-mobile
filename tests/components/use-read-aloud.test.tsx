@@ -1,5 +1,5 @@
 import { useReadAloud } from "@/components/use-read-aloud";
-import { endSpeechAudio, extractPageText, startSpeechAudio } from "@/modules/pdf-text";
+import { addSpeechAudioLostListener, endSpeechAudio, extractPageText, startSpeechAudio } from "@/modules/pdf-text";
 import { act, renderHook } from "@testing-library/react-native";
 import * as Speech from "expo-speech";
 import { AppState, Platform } from "react-native";
@@ -14,6 +14,7 @@ jest.mock("@/modules/pdf-text", () => ({
   extractPageText: jest.fn(async (_uri: string, page: number) => ({ text: mockPages[page], language: "en" })),
   startSpeechAudio: jest.fn(async () => {}),
   endSpeechAudio: jest.fn(async () => {}),
+  addSpeechAudioLostListener: jest.fn(() => ({ remove: jest.fn() })),
 }));
 jest.mock("expo-speech", () => ({
   speak: jest.fn((text, options) => {
@@ -280,6 +281,18 @@ describe("useReadAloud", () => {
     await flush();
     expect(mockCurrentSpeech).toBeNull();
     expect(endSpeechAudio).toHaveBeenCalledTimes(1);
+  });
+
+  it("pauses on Android when a call or another app takes the audio", async () => {
+    const platform = jest.replaceProperty(Platform, "OS", "android");
+    const { result } = setup();
+    act(() => result.current.play());
+    await flush();
+    act(() => jest.mocked(addSpeechAudioLostListener).mock.calls.at(-1)![0]());
+    await flush();
+    expect(result.current.status).toBe("paused");
+    expect(mockCurrentSpeech).toBeNull();
+    platform.restore();
   });
 
   it("pauses on Android when the app goes to the background", async () => {

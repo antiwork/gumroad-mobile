@@ -21,12 +21,16 @@ import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+private const val SPEECH_AUDIO_LOST_EVENT = "onSpeechAudioLost"
+
 class PdfTextModule : Module() {
   private val context: Context
     get() = appContext.reactContext ?: throw Exceptions.AppContextLost()
 
   override fun definition() = ModuleDefinition {
     Name("PdfText")
+
+    Events(SPEECH_AUDIO_LOST_EVENT)
 
     AsyncFunction("extractPage") Coroutine { filePath: String, page: Int ->
       withContext(Dispatchers.IO) {
@@ -35,12 +39,13 @@ class PdfTextModule : Module() {
       }
     }
 
-    // The speech engine takes no audio focus, so other apps would play over it.
+    // The speech engine takes no audio focus, so it would talk over calls and other apps.
     AsyncFunction("startSpeechAudio") {
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        audioManager?.requestAudioFocus(speechFocus)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+        audioManager?.requestAudioFocus(speechFocus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+      ) {
+        throw CodedException("ERR_AUDIO_FOCUS", "Another app is using the audio", null)
       }
-      Unit
     }
 
     AsyncFunction("endSpeechAudio") {
@@ -62,6 +67,11 @@ class PdfTextModule : Module() {
           .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
           .build()
       )
+      .setOnAudioFocusChangeListener { change ->
+        if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+          sendEvent(SPEECH_AUDIO_LOST_EVENT)
+        }
+      }
       .build()
   }
 
