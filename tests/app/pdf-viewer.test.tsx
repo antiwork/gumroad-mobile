@@ -78,6 +78,7 @@ jest.mock("@/modules/pdf-text", () => ({
   })),
   startSpeechAudio: jest.fn(async () => {}),
   endSpeechAudio: jest.fn(async () => {}),
+  addSpeechAudioLostListener: jest.fn(() => ({ remove: jest.fn() })),
 }));
 
 jest.mock("expo-speech", () => ({
@@ -90,7 +91,11 @@ jest.mock("expo-keep-awake", () => ({
   deactivateKeepAwake: jest.fn(async () => {}),
 }));
 
-jest.mock("react-native-track-player", () => ({ __esModule: true, default: { pause: jest.fn(async () => {}) } }));
+jest.mock("react-native-track-player", () => ({
+  __esModule: true,
+  default: { pause: jest.fn(async () => {}), addEventListener: jest.fn(() => ({ remove: jest.fn() })) },
+  Event: { PlaybackPlayWhenReadyChanged: "playback-play-when-ready-changed" },
+}));
 
 let mockOnError: ((e: unknown) => void) | null = null;
 let mockPdfProps: Record<string, any> = {};

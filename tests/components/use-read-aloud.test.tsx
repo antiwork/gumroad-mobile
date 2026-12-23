@@ -31,7 +31,11 @@ jest.mock("expo-keep-awake", () => ({
   activateKeepAwakeAsync: jest.fn(async () => {}),
   deactivateKeepAwake: jest.fn(async () => {}),
 }));
-jest.mock("react-native-track-player", () => ({ __esModule: true, default: { pause: jest.fn(async () => {}) } }));
+jest.mock("react-native-track-player", () => ({
+  __esModule: true,
+  default: { pause: jest.fn(async () => {}), addEventListener: jest.fn(() => ({ remove: jest.fn() })) },
+  Event: { PlaybackPlayWhenReadyChanged: "playback-play-when-ready-changed" },
+}));
 jest.mock("@sentry/react-native", () => ({ captureException: jest.fn() }));
 
 const flush = () => act(async () => void (await jest.advanceTimersByTimeAsync(0)));
@@ -283,8 +287,7 @@ describe("useReadAloud", () => {
     expect(endSpeechAudio).toHaveBeenCalledTimes(1);
   });
 
-  it("pauses on Android when a call or another app takes the audio", async () => {
-    const platform = jest.replaceProperty(Platform, "OS", "android");
+  it("pauses when a call or another app takes the audio", async () => {
     const { result } = setup();
     act(() => result.current.play());
     await flush();
@@ -292,7 +295,33 @@ describe("useReadAloud", () => {
     await flush();
     expect(result.current.status).toBe("paused");
     expect(mockCurrentSpeech).toBeNull();
-    platform.restore();
+  });
+
+  it("pauses when the audiobook starts playing", async () => {
+    const { result } = setup();
+    act(() => result.current.play());
+    await flush();
+    const onPlayWhenReady = jest.mocked(TrackPlayer.addEventListener).mock.calls.at(-1)![1] as (event: {
+      playWhenReady: boolean;
+    }) => void;
+    act(() => onPlayWhenReady({ playWhenReady: false }));
+    expect(result.current.status).toBe("playing");
+    act(() => onPlayWhenReady({ playWhenReady: true }));
+    await flush();
+    expect(result.current.status).toBe("paused");
+  });
+
+  it("keeps the page the reader turned to just before the read page ended", async () => {
+    const { result, showPage, onPageChange } = setup({ currentPage: 2 });
+    act(() => result.current.play());
+    await flush();
+    showPage(1);
+    await finishPassage();
+    expect(onPageChange).not.toHaveBeenCalled();
+
+    await settlePageTurn();
+    expect(mockCurrentSpeech?.text).toBe("Page one.");
+    expect(onPageChange).not.toHaveBeenCalled();
   });
 
   it("pauses on Android when the app goes to the background", async () => {

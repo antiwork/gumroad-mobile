@@ -3,9 +3,35 @@ import ExpoModulesCore
 import NaturalLanguage
 import PDFKit
 
+private let speechAudioLostEvent = "onSpeechAudioLost"
+
 public class PdfTextModule: Module {
+  private var interruptionObserver: NSObjectProtocol?
+
   public func definition() -> ModuleDefinition {
     Name("PdfText")
+
+    Events(speechAudioLostEvent)
+
+    OnStartObserving {
+      self.interruptionObserver = NotificationCenter.default.addObserver(
+        forName: AVAudioSession.interruptionNotification,
+        object: nil,
+        queue: .main
+      ) { [weak self] notification in
+        let type = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+        if type == AVAudioSession.InterruptionType.began.rawValue {
+          self?.sendEvent(speechAudioLostEvent)
+        }
+      }
+    }
+
+    OnStopObserving {
+      if let observer = self.interruptionObserver {
+        NotificationCenter.default.removeObserver(observer)
+        self.interruptionObserver = nil
+      }
+    }
 
     AsyncFunction("extractPage") { (filePath: String, page: Int) -> [String: Any?] in
       guard let url = URL(string: filePath) ?? URL(fileURLWithPath: filePath) as URL?,

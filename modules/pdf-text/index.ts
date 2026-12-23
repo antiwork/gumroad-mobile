@@ -20,6 +20,6 @@ export const startSpeechAudio = () => PdfTextModule.startSpeechAudio();
 
 export const endSpeechAudio = () => PdfTextModule.endSpeechAudio();
 
-/** Android only: a call or another app took over the audio. */
+/** A call or another app took over the audio. */
 export const addSpeechAudioLostListener = (listener: () => void) =>
   PdfTextModule.addListener("onSpeechAudioLost", listener);

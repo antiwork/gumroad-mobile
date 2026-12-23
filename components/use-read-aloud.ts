@@ -6,7 +6,7 @@ import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import * as Speech from "expo-speech";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Platform } from "react-native";
-import TrackPlayer from "react-native-track-player";
+import TrackPlayer, { Event } from "react-native-track-player";
 
 const KEEP_AWAKE_TAG = "read-aloud";
 const PAGE_TURN_SETTLE_MS = 400;
@@ -53,6 +53,7 @@ export const useReadAloud = ({
   const runRef = useRef(0);
   const positionRef = useRef<Position | null>(null);
   const ownsAudioRef = useRef(false);
+  const isReaderTurningRef = useRef(false);
   const latestRef = useRefToLatest({ uri, currentPage, totalPages, followsPageTurns, onPageChange, status });
   const isActive = status === "loading" || status === "playing";
 
@@ -107,7 +108,8 @@ export const useReadAloud = ({
       positionRef.current = position;
       setReadingPage(position.page);
       const { currentPage: visiblePage, followsPageTurns: follows, onPageChange: showPage } = latestRef.current;
-      if (position.page !== visiblePage && (follows || visiblePage === fromPage)) showPage(position.page);
+      if (position.page === visiblePage || isReaderTurningRef.current) return;
+      if (follows || visiblePage === fromPage) showPage(position.page);
     },
     [latestRef],
   );
@@ -172,11 +174,16 @@ export const useReadAloud = ({
   useEffect(() => {
     const { followsPageTurns: follows, status: currentStatus } = latestRef.current;
     if (!follows || (currentStatus !== "playing" && currentStatus !== "loading")) return;
+    isReaderTurningRef.current = positionRef.current?.page !== currentPage;
     const timer = setTimeout(() => {
+      isReaderTurningRef.current = false;
       const isStillReading = latestRef.current.status === "playing" || latestRef.current.status === "loading";
       if (isStillReading && positionRef.current && positionRef.current.page !== currentPage) void readFrom(currentPage);
     }, PAGE_TURN_SETTLE_MS);
-    return () => clearTimeout(timer);
+    return () => {
+      isReaderTurningRef.current = false;
+      clearTimeout(timer);
+    };
   }, [currentPage, followsPageTurns, latestRef, readFrom]);
 
   useEffect(() => {
@@ -192,10 +199,19 @@ export const useReadAloud = ({
     const subscription = AppState.addEventListener("change", (state) => {
       if (state === "background") pause();
     });
+    return () => subscription.remove();
+  }, [isActive, pause]);
+
+  useEffect(() => {
+    if (!isActive) return;
     const audioLost = addSpeechAudioLostListener(pause);
+    // The audiobook can start from the lock screen or a headset, and shares the audio session on iOS.
+    const audiobook = TrackPlayer.addEventListener(Event.PlaybackPlayWhenReadyChanged, ({ playWhenReady }) => {
+      if (playWhenReady) pause();
+    });
     return () => {
-      subscription.remove();
       audioLost.remove();
+      audiobook.remove();
     };
   }, [isActive, pause]);
 
