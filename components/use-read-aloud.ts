@@ -120,16 +120,24 @@ export const useReadAloud = ({
       setStatus("loading");
       try {
         await Speech.stop();
-        await TrackPlayer.pause().catch(() => {});
-        let position = resumeFrom ?? (await findReadablePage(run, page));
+        let fromPage = resumeFrom?.page ?? page;
+        let position = resumeFrom ?? (await findReadablePage(run, fromPage));
+        // The reader may turn the page while its text loads.
+        while (!resumeFrom && !isStale() && latestRef.current.followsPageTurns) {
+          const { currentPage: visiblePage } = latestRef.current;
+          if (visiblePage === fromPage) break;
+          fromPage = visiblePage;
+          position = await findReadablePage(run, fromPage);
+        }
         if (isStale()) return;
         if (!position) {
           fail("no-text");
           return;
         }
+        await TrackPlayer.pause().catch(() => {});
+        if (isStale()) return;
         ownsAudioRef.current = true;
         await startSpeechAudio();
-        let fromPage = page;
         while (position && !isStale()) {
           moveTo(position, fromPage);
           while (position.index < position.passages.length) {
@@ -149,7 +157,7 @@ export const useReadAloud = ({
         fail("failed");
       }
     },
-    [fail, findReadablePage, moveTo, stop],
+    [fail, findReadablePage, latestRef, moveTo, stop],
   );
 
   const play = useCallback(() => {
@@ -187,7 +195,7 @@ export const useReadAloud = ({
     return () => subscription.remove();
   }, [isActive, pause]);
 
-  useEffect(() => silence, [uri, silence]);
+  useEffect(() => stop, [uri, stop]);
 
   return { status, problem, readingPage, play, pause, stop, dismissProblem };
 };

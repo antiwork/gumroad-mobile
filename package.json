@@ -132,6 +132,7 @@
       "android": {
         "buildFromSource": [
           "expo-image",
+          "expo-speech",
           "expo-web-browser"
         ]
       }

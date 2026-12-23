@@ -47,15 +47,20 @@ const long = (name: string) => `${name} ${"word ".repeat(40)}ends here.`;
 
 const setup = ({ followsPageTurns = true, currentPage = 1 } = {}) => {
   const onPageChange = jest.fn();
-  const props = (page: number) => ({
-    uri: "file:///book.pdf",
+  const props = (page: number, uri: string | null = "file:///book.pdf") => ({
+    uri,
     currentPage: page,
     totalPages: mockPages.length,
     followsPageTurns,
     onPageChange,
   });
   const hook = renderHook(useReadAloud, { initialProps: props(currentPage) });
-  return { ...hook, onPageChange, showPage: (page: number) => hook.rerender(props(page)) };
+  return {
+    ...hook,
+    onPageChange,
+    showPage: (page: number) => hook.rerender(props(page)),
+    changeFile: (uri: string | null) => hook.rerender(props(currentPage, uri)),
+  };
 };
 
 describe("useReadAloud", () => {
@@ -136,6 +141,52 @@ describe("useReadAloud", () => {
     expect(onPageChange).not.toHaveBeenCalled();
   });
 
+  it.each([100, 1_000])("reads the page the reader turned to while the first one took %i ms to load", async (delay) => {
+    jest
+      .mocked(extractPageText)
+      .mockImplementationOnce(
+        () => new Promise((resolve) => setTimeout(() => resolve({ text: "Page one.", language: "en" }), delay)),
+      );
+    const { result, onPageChange, showPage } = setup();
+    act(() => result.current.play());
+    await flush();
+    showPage(3);
+    await act(async () => void (await jest.advanceTimersByTimeAsync(2_000)));
+
+    expect(Speech.speak).toHaveBeenCalledTimes(1);
+    expect(mockCurrentSpeech?.text).toBe("Page three.");
+    expect(onPageChange).not.toHaveBeenCalled();
+  });
+
+  it("resumes without pulling the reader back when they scrolled away while paused", async () => {
+    const { result, showPage, onPageChange } = setup({ followsPageTurns: false });
+    act(() => result.current.play());
+    await flush();
+    act(() => result.current.pause());
+    showPage(3);
+    act(() => result.current.play());
+    await flush();
+
+    expect(mockCurrentSpeech?.text).toBe("Page one.");
+    expect(onPageChange).not.toHaveBeenCalled();
+  });
+
+  it.each(["playing", "paused"])("forgets its place when the file changes while %s", async (status) => {
+    const { result, changeFile } = setup();
+    act(() => result.current.play());
+    await flush();
+    if (status === "paused") act(() => result.current.pause());
+    changeFile(null);
+    await flush();
+    expect(result.current).toMatchObject({ status: "idle", readingPage: null });
+
+    mockPages = ["Another book."];
+    changeFile("file:///other.pdf");
+    act(() => result.current.play());
+    await flush();
+    expect(mockCurrentSpeech?.text).toBe("Another book.");
+  });
+
   it("skips pages without text", async () => {
     mockPages = ["", " ", "Chapter one."];
     const { result, onPageChange } = setup();
@@ -152,6 +203,7 @@ describe("useReadAloud", () => {
     await flush();
     expect(result.current).toMatchObject({ status: "idle", problem: "no-text" });
     expect(Speech.speak).not.toHaveBeenCalled();
+    expect(TrackPlayer.pause).not.toHaveBeenCalled();
 
     act(() => result.current.dismissProblem());
     expect(result.current.problem).toBeNull();

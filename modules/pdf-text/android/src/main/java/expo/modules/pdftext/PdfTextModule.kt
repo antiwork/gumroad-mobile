@@ -12,6 +12,8 @@ import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import io.legere.pdfiumandroid.PdfiumCore
+import io.legere.pdfiumandroid.util.AlreadyClosedBehavior
+import io.legere.pdfiumandroid.util.Config
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -42,7 +44,8 @@ class PdfTextModule : Module() {
     }
 
     return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
-      PdfiumCore().newDocument(descriptor).use { document ->
+      // The config is global: the default one makes the open viewer throw on late cleanup calls.
+      PdfiumCore(config = Config(alreadyClosedBehavior = AlreadyClosedBehavior.IGNORE)).newDocument(descriptor).use { document ->
         if (page < 0 || page >= document.getPageCount()) {
           throw CodedException("ERR_PDF_PAGE", "Page $page not found in PDF", null)
         }
