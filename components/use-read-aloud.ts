@@ -177,7 +177,7 @@ export const useReadAloud = ({
       if (isStillReading && positionRef.current && positionRef.current.page !== currentPage) void readFrom(currentPage);
     }, PAGE_TURN_SETTLE_MS);
     return () => clearTimeout(timer);
-  }, [currentPage, latestRef, readFrom]);
+  }, [currentPage, followsPageTurns, latestRef, readFrom]);
 
   useEffect(() => {
     if (!isActive) return;

@@ -1,6 +1,9 @@
 package expo.modules.pdftext
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -32,9 +35,34 @@ class PdfTextModule : Module() {
       }
     }
 
-    AsyncFunction("startSpeechAudio") { }
+    // The speech engine takes no audio focus, so other apps would play over it.
+    AsyncFunction("startSpeechAudio") {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        audioManager?.requestAudioFocus(speechFocus)
+      }
+      Unit
+    }
 
-    AsyncFunction("endSpeechAudio") { }
+    AsyncFunction("endSpeechAudio") {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        audioManager?.abandonAudioFocusRequest(speechFocus)
+      }
+      Unit
+    }
+  }
+
+  private val audioManager: AudioManager?
+    get() = context.getSystemService(AudioManager::class.java)
+
+  private val speechFocus by lazy {
+    AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+      .setAudioAttributes(
+        AudioAttributes.Builder()
+          .setUsage(AudioAttributes.USAGE_MEDIA)
+          .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+          .build()
+      )
+      .build()
   }
 
   private fun readPageText(filePath: String, page: Int): String {

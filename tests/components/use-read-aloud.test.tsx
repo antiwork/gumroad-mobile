@@ -60,6 +60,7 @@ const setup = ({ followsPageTurns = true, currentPage = 1 } = {}) => {
     onPageChange,
     showPage: (page: number) => hook.rerender(props(page)),
     changeFile: (uri: string | null) => hook.rerender(props(currentPage, uri)),
+    turnPagesOneAtATime: (page: number) => hook.rerender({ ...props(page), followsPageTurns: true }),
   };
 };
 
@@ -154,6 +155,18 @@ describe("useReadAloud", () => {
     await act(async () => void (await jest.advanceTimersByTimeAsync(2_000)));
 
     expect(Speech.speak).toHaveBeenCalledTimes(1);
+    expect(mockCurrentSpeech?.text).toBe("Page three.");
+    expect(onPageChange).not.toHaveBeenCalled();
+  });
+
+  it("reads the visible page after a switch to single pages", async () => {
+    const { result, showPage, turnPagesOneAtATime, onPageChange } = setup({ followsPageTurns: false });
+    act(() => result.current.play());
+    await flush();
+    showPage(3);
+    turnPagesOneAtATime(3);
+    await settlePageTurn();
+
     expect(mockCurrentSpeech?.text).toBe("Page three.");
     expect(onPageChange).not.toHaveBeenCalled();
   });
