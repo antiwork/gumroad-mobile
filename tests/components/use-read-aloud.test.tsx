@@ -297,7 +297,11 @@ describe("useReadAloud", () => {
     expect(mockCurrentSpeech).toBeNull();
   });
 
-  it("pauses when the audiobook starts playing", async () => {
+  it.each([
+    { os: "ios" as const, endsSession: 0 },
+    { os: "android" as const, endsSession: 1 },
+  ])("hands the audio to the audiobook when it starts playing on $os", async ({ os, endsSession }) => {
+    const platform = jest.replaceProperty(Platform, "OS", os);
     const { result } = setup();
     act(() => result.current.play());
     await flush();
@@ -306,9 +310,15 @@ describe("useReadAloud", () => {
     }) => void;
     act(() => onPlayWhenReady({ playWhenReady: false }));
     expect(result.current.status).toBe("playing");
+
+    jest.mocked(endSpeechAudio).mockClear();
     act(() => onPlayWhenReady({ playWhenReady: true }));
     await flush();
-    expect(result.current.status).toBe("paused");
+    act(() => result.current.stop());
+    await flush();
+    expect(mockCurrentSpeech).toBeNull();
+    expect(endSpeechAudio).toHaveBeenCalledTimes(endsSession);
+    platform.restore();
   });
 
   it("keeps the page the reader turned to just before the read page ended", async () => {

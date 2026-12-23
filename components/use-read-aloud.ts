@@ -205,9 +205,15 @@ export const useReadAloud = ({
   useEffect(() => {
     if (!isActive) return;
     const audioLost = addSpeechAudioLostListener(pause);
-    // The audiobook can start from the lock screen or a headset, and shares the audio session on iOS.
+    // The audiobook can start from the lock screen or a headset.
     const audiobook = TrackPlayer.addEventListener(Event.PlaybackPlayWhenReadyChanged, ({ playWhenReady }) => {
-      if (playWhenReady) pause();
+      if (!playWhenReady) return;
+      if (Platform.OS === "ios") {
+        // Both share one audio session, so ending it here would silence the audiobook.
+        ownsAudioRef.current = false;
+        Speech.stop().catch(() => {});
+      }
+      pause();
     });
     return () => {
       audioLost.remove();
