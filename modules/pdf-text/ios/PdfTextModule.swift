@@ -50,6 +50,10 @@ public class PdfTextModule: Module {
       ]
     }
 
+    AsyncFunction("detectLanguage") { (text: String) -> String? in
+      NLLanguageRecognizer.dominantLanguage(for: text)?.rawValue
+    }
+
     // Without the playback category, speech is silent whenever the phone's mute switch is on.
     AsyncFunction("startSpeechAudio") {
       let session = AVAudioSession.sharedInstance()
