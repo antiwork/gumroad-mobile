@@ -1,10 +1,12 @@
 import { LineIcon, SolidIcon } from "@/components/icon";
 import { PageIndicator } from "@/components/page-indicator";
 import { PdfNavigationSheet } from "@/components/pdf-navigation-sheet";
+import { ReadAloudControls } from "@/components/read-aloud-controls";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Screen } from "@/components/ui/screen";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Text } from "@/components/ui/text";
+import { useReadAloud } from "@/components/use-read-aloud";
 import { useRefToLatest } from "@/components/use-ref-to-latest";
 import { fetchPurchaseDetail } from "@/components/library/use-purchases";
 import { useAuth } from "@/lib/auth-context";
@@ -44,6 +46,7 @@ export default function PdfViewerScreen() {
   const currentPageRef = useRefToLatest(currentPage);
   const [totalPages, setTotalPages] = useState(0);
   const [viewMode, setViewMode] = useState<"single" | "continuous">("single");
+  const [startPage, setStartPage] = useState(currentPage);
   const [tableOfContents, setTableOfContents] = useState<TableContent[]>([]);
   const [showTocModal, setShowTocModal] = useState(false);
   const [showViewModeModal, setShowViewModeModal] = useState(false);
@@ -54,6 +57,14 @@ export default function PdfViewerScreen() {
   const [downloadError, setDownloadError] = useState(false);
   const [fileUnavailable, setFileUnavailable] = useState(false);
   const [isDownloading, setIsDownloading] = useState(true);
+
+  const readAloud = useReadAloud({
+    uri: cachedUri,
+    currentPage,
+    totalPages,
+    followsPageTurns: viewMode === "single",
+    onPageChange: (page) => pdfRef.current?.setPage(page),
+  });
 
   const downloadDestination = useCallback(
     () => cacheFileDestination(productFileId ?? "pdf-viewer", fileName ?? DEFAULT_PDF_FILE_NAME),
@@ -117,6 +128,7 @@ export default function PdfViewerScreen() {
   }, [downloadPdf]);
 
   const switchViewMode = (mode: "single" | "continuous") => {
+    setStartPage(currentPage);
     setViewMode(mode);
   };
 
@@ -251,7 +263,7 @@ export default function PdfViewerScreen() {
           enablePaging={viewMode === "single"}
           enableAnnotationRendering
           horizontal={viewMode === "single"}
-          page={initialPage ? Number(initialPage) : 1}
+          page={startPage}
           onLoadComplete={(numberOfPages, _path, _size, toc) => {
             setTotalPages(numberOfPages);
             setTableOfContents(toc ?? []);
@@ -318,6 +330,20 @@ export default function PdfViewerScreen() {
           currentPage={currentPage}
           totalPages={totalPages}
           onJumpToPage={(page) => pdfRef.current?.setPage(page)}
+        />
+      )}
+
+      {totalPages > 0 && (
+        <ReadAloudControls
+          status={readAloud.status}
+          problem={readAloud.problem}
+          readingPage={readAloud.readingPage}
+          currentPage={currentPage}
+          onPlay={readAloud.play}
+          onPause={readAloud.pause}
+          onStop={readAloud.stop}
+          onDismissProblem={readAloud.dismissProblem}
+          onShowPage={(page) => pdfRef.current?.setPage(page)}
         />
       )}
     </Screen>

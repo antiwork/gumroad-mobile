@@ -49,9 +49,13 @@ app-example
 /modules/*/ios
 !/modules/pdf-thumbnail/ios
 !/modules/pdf-thumbnail/ios/**
+!/modules/pdf-text/ios
+!/modules/pdf-text/ios/**
 /modules/*/android
 !/modules/pdf-thumbnail/android
 !/modules/pdf-thumbnail/android/**
+!/modules/pdf-text/android
+!/modules/pdf-text/android/**
 !/modules/webview-startup/android
 !/modules/webview-startup/android/**
 /modules/*/android/build
