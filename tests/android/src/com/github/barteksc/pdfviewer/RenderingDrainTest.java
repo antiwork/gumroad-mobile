@@ -182,11 +182,14 @@ public class RenderingDrainTest {
 
     private void assertWaitingForRender(FutureTask<?> cleanup) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIMEOUT_SECONDS);
-        while (recycler.getState() != Thread.State.WAITING && !cleanup.isDone() && System.nanoTime() < deadline) {
+        // Do not read the state again after the loop: the first wait after an interrupt can return at once.
+        Thread.State state = recycler.getState();
+        while (state != Thread.State.WAITING && !cleanup.isDone() && System.nanoTime() < deadline) {
             Thread.yield();
+            state = recycler.getState();
         }
         assertFalse("Cleanup returned before rendering finished", cleanup.isDone());
-        assertEquals("Cleanup must wait for rendering", Thread.State.WAITING, recycler.getState());
+        assertEquals("Cleanup must wait for rendering", Thread.State.WAITING, state);
         verify(document, never()).dispose();
         assertFalse(view.isRecycled());
     }
