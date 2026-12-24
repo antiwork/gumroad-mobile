@@ -204,6 +204,8 @@ describe("PdfViewerScreen", () => {
 
     expect(Speech.speak).toHaveBeenCalledWith("Text of page 3.", expect.objectContaining({ language: "en" }));
     expect(screen.getByLabelText("Pause reading")).toBeTruthy();
+    fireEvent.press(screen.getByLabelText("Reading speed"));
+    expect(screen.getByLabelText("Reading speed")).toHaveTextContent("1.25x");
 
     fireEvent.press(screen.getByLabelText("Stop reading"));
     await act(async () => {});
