@@ -1,11 +1,19 @@
 import { useReadAloud } from "@/components/use-read-aloud";
 import { addSpeechAudioLostListener, endSpeechAudio, extractPageText, startSpeechAudio } from "@/modules/pdf-text";
 import { act, renderHook } from "@testing-library/react-native";
+import * as SecureStore from "expo-secure-store";
 import * as Speech from "expo-speech";
 import { AppState, Platform } from "react-native";
 import TrackPlayer from "react-native-track-player";
 
-type SpeechCallbacks = { language?: string; onStart: () => void; onDone: () => void; onError: (e: Error) => void };
+type SpeechCallbacks = {
+  language?: string;
+  rate?: number;
+  onStart: () => void;
+  onBoundary: (event: { charIndex: number }) => void;
+  onDone: () => void;
+  onError: (e: Error) => void;
+};
 
 let mockPages: string[] = [];
 let mockCurrentSpeech: { text: string; options: SpeechCallbacks & { onStopped: () => void } } | null = null;
@@ -27,6 +35,10 @@ jest.mock("expo-speech", () => ({
     stopped?.options.onStopped();
   }),
 }));
+jest.mock("expo-secure-store", () => ({
+  getItemAsync: jest.fn(async () => null),
+  setItemAsync: jest.fn(async () => {}),
+}));
 jest.mock("expo-keep-awake", () => ({
   activateKeepAwakeAsync: jest.fn(async () => {}),
   deactivateKeepAwake: jest.fn(async () => {}),
@@ -47,6 +59,14 @@ const finishPassage = async () => {
     finished!.options.onDone();
     await jest.advanceTimersByTimeAsync(0);
   });
+};
+const holdNextStart = () => {
+  let start = () => {};
+  jest.mocked(Speech.speak).mockImplementationOnce((text, options) => {
+    mockCurrentSpeech = { text, options: options as never };
+    start = () => (options as SpeechCallbacks).onStart();
+  });
+  return () => act(async () => start());
 };
 const long = (name: string) => `${name} ${"word ".repeat(40)}ends here.`;
 
@@ -122,6 +142,109 @@ describe("useReadAloud", () => {
     act(() => result.current.play());
     await flush();
     expect(mockCurrentSpeech?.text).toMatch(/^Second/);
+  });
+
+  it("resumes at the word where it was paused", async () => {
+    const { result } = setup();
+    act(() => result.current.play());
+    await flush();
+    act(() => mockCurrentSpeech!.options.onBoundary({ charIndex: 5 }));
+    act(() => result.current.pause());
+    await flush();
+
+    act(() => result.current.play());
+    await flush();
+    expect(mockCurrentSpeech?.text).toBe("one.");
+  });
+
+  it("changes the speed from the current word, and keeps it for the next page", async () => {
+    const { result } = setup();
+    act(() => result.current.play());
+    await flush();
+    expect(mockCurrentSpeech?.options.rate).toBeUndefined();
+
+    act(() => mockCurrentSpeech!.options.onBoundary({ charIndex: 5 }));
+    act(() => result.current.changeSpeed());
+    await flush();
+    expect(result.current).toMatchObject({ status: "playing", speed: 1.25, readingPage: 1 });
+    expect(mockCurrentSpeech?.text).toBe("one.");
+    const faster = mockCurrentSpeech!.options.rate!;
+    expect(faster).toBeGreaterThan(1);
+    expect(SecureStore.setItemAsync).toHaveBeenCalledWith("read_aloud_speed", "1.25");
+
+    await finishPassage();
+    expect(mockCurrentSpeech).toMatchObject({ text: "Page two.", options: { rate: faster } });
+  });
+
+  it("stays on the passage when iOS reports the stop as a normal end", async () => {
+    mockPages = [`${long("First")} ${long("Second")}`];
+    jest
+      .mocked(Speech.stop)
+      .mockImplementationOnce(async () => {})
+      .mockImplementationOnce(async () => {
+        const stopped = mockCurrentSpeech;
+        mockCurrentSpeech = null;
+        stopped?.options.onDone();
+      });
+    const { result } = setup();
+    act(() => result.current.play());
+    await flush();
+    act(() => mockCurrentSpeech!.options.onBoundary({ charIndex: 6 }));
+    act(() => result.current.changeSpeed());
+    await flush();
+    expect(mockCurrentSpeech?.text).toMatch(/^word .*ends here\.$/);
+  });
+
+  it("uses the last of several quick speed changes, even before speech starts", async () => {
+    const start = holdNextStart();
+    const { result } = setup();
+    act(() => result.current.play());
+    await flush();
+    act(() => result.current.changeSpeed());
+    act(() => result.current.changeSpeed());
+    await start();
+    await flush();
+    expect(result.current).toMatchObject({ status: "playing", speed: 1.5 });
+    expect(mockCurrentSpeech?.text).toBe("Page one.");
+    expect(jest.mocked(Speech.speak).mock.calls.at(-1)![1]!.rate).toBeGreaterThan(1.1);
+  });
+
+  it("does not stop restarted speech that has not started yet", async () => {
+    const { result } = setup();
+    act(() => result.current.play());
+    await flush();
+    const start = holdNextStart();
+    act(() => result.current.changeSpeed());
+    await flush();
+
+    jest.mocked(Speech.stop).mockClear();
+    act(() => result.current.changeSpeed());
+    expect(Speech.stop).not.toHaveBeenCalled();
+
+    await start();
+    await flush();
+    expect(Speech.stop).toHaveBeenCalledTimes(1);
+    expect(result.current).toMatchObject({ status: "playing", speed: 1.5 });
+    expect(mockCurrentSpeech?.text).toBe("Page one.");
+  });
+
+  it("changes the speed while paused without starting speech", async () => {
+    const { result } = setup();
+    act(() => result.current.play());
+    await flush();
+    act(() => result.current.pause());
+    await flush();
+    act(() => result.current.changeSpeed());
+    await flush();
+    expect(result.current).toMatchObject({ status: "paused", speed: 1.25 });
+    expect(mockCurrentSpeech).toBeNull();
+  });
+
+  it("starts with the speed the reader chose last", async () => {
+    jest.mocked(SecureStore.getItemAsync).mockResolvedValueOnce("2");
+    const { result } = setup();
+    await flush();
+    expect(result.current.speed).toBe(2);
   });
 
   it("follows the reader to another page when pages turn one at a time", async () => {

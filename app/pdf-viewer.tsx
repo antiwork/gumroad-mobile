@@ -338,10 +338,12 @@ export default function PdfViewerScreen() {
           status={readAloud.status}
           problem={readAloud.problem}
           readingPage={readAloud.readingPage}
+          speed={readAloud.speed}
           currentPage={currentPage}
           onPlay={readAloud.play}
           onPause={readAloud.pause}
           onStop={readAloud.stop}
+          onChangeSpeed={readAloud.changeSpeed}
           onDismissProblem={readAloud.dismissProblem}
           onShowPage={(page) => pdfRef.current?.setPage(page)}
         />

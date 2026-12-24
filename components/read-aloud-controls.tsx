@@ -42,9 +42,11 @@ export const ReadAloudControls = ({
   problem,
   readingPage,
   currentPage,
+  speed,
   onPlay,
   onPause,
   onStop,
+  onChangeSpeed,
   onDismissProblem,
   onShowPage,
 }: {
@@ -52,9 +54,11 @@ export const ReadAloudControls = ({
   problem: ReadAloudProblem | null;
   readingPage: number | null;
   currentPage: number;
+  speed: number;
   onPlay: () => void;
   onPause: () => void;
   onStop: () => void;
+  onChangeSpeed: () => void;
   onDismissProblem: () => void;
   onShowPage: (page: number) => void;
 }) => {
@@ -137,6 +141,15 @@ export const ReadAloudControls = ({
                   />
                 </View>
               )}
+            </TouchableOpacity>
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Reading speed"
+              accessibilityValue={{ text: `${speed}x` }}
+              onPress={onChangeSpeed}
+              className="h-11 min-w-14 items-center justify-center"
+            >
+              <Text className="text-sm font-bold text-foreground">{speed}x</Text>
             </TouchableOpacity>
             <TouchableOpacity
               accessibilityRole="button"

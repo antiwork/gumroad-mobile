@@ -1,4 +1,11 @@
 import { useRefToLatest } from "@/components/use-ref-to-latest";
+import {
+  getStoredReadAloudSpeed,
+  nextSpeed,
+  type ReadAloudSpeed,
+  setStoredReadAloudSpeed,
+  speechRate,
+} from "@/lib/read-aloud-speed";
 import { toPassages } from "@/lib/read-aloud-text";
 import { addSpeechAudioLostListener, endSpeechAudio, extractPageText, startSpeechAudio } from "@/modules/pdf-text";
 import * as Sentry from "@sentry/react-native";
@@ -15,10 +22,13 @@ const SPEECH_START_TIMEOUT_MS = 30_000;
 
 export type ReadAloudStatus = "idle" | "loading" | "playing" | "paused";
 export type ReadAloudProblem = "no-text" | "failed";
-type Position = { page: number; passages: string[]; index: number; language?: string };
+type Position = { page: number; passages: string[]; index: number; offset: number; language?: string };
 
 // iOS reports no error when speech never starts.
-const speakPassage = (text: string, language: string | undefined, onStart: () => void) =>
+const speakPassage = (
+  text: string,
+  options: { language?: string; rate?: number; onStart: () => void; onWord: (charIndex: number) => void },
+) =>
   new Promise<void>((resolve, reject) => {
     const startTimer = setTimeout(() => reject(new Error("Speech did not start")), SPEECH_START_TIMEOUT_MS);
     const settle = (finish: () => void) => {
@@ -26,8 +36,10 @@ const speakPassage = (text: string, language: string | undefined, onStart: () =>
       finish();
     };
     Speech.speak(text, {
-      language,
-      onStart: () => settle(onStart),
+      language: options.language,
+      rate: options.rate,
+      onStart: () => settle(options.onStart),
+      onBoundary: ({ charIndex }: { charIndex: number }) => options.onWord(charIndex),
       onDone: () => settle(resolve),
       onStopped: () => settle(resolve),
       onError: (error) => settle(() => reject(error)),
@@ -50,6 +62,11 @@ export const useReadAloud = ({
   const [status, setStatus] = useState<ReadAloudStatus>("idle");
   const [problem, setProblem] = useState<ReadAloudProblem | null>(null);
   const [readingPage, setReadingPage] = useState<number | null>(null);
+  const [speed, setSpeed] = useState<ReadAloudSpeed>(1);
+  // Null until the reader chooses a speed, so that Android keeps the speech rate from its system settings.
+  const speedRef = useRef<ReadAloudSpeed | null>(null);
+  const isRestartingRef = useRef(false);
+  const hasSpeechStartedRef = useRef(false);
   const runRef = useRef(0);
   const positionRef = useRef<Position | null>(null);
   const ownsAudioRef = useRef(false);
@@ -96,7 +113,7 @@ export const useReadAloud = ({
       for (let page = startPage; fileUri && page <= lastPage && run === runRef.current; page++) {
         const { text, language } = await extractPageText(fileUri, page - 1);
         const passages = toPassages(text);
-        if (passages.length > 0) return { page, passages, index: 0, language: language ?? undefined };
+        if (passages.length > 0) return { page, passages, index: 0, offset: 0, language: language ?? undefined };
       }
       return null;
     },
@@ -113,6 +130,12 @@ export const useReadAloud = ({
     },
     [latestRef],
   );
+
+  // The engine takes a new speed only with new speech, so the loop goes on from the current word.
+  const restartSpeech = useCallback(() => {
+    isRestartingRef.current = true;
+    void Speech.stop();
+  }, []);
 
   const readFrom = useCallback(
     async (page: number, resumeFrom?: Position | null) => {
@@ -143,11 +166,29 @@ export const useReadAloud = ({
         while (position && !isStale()) {
           moveTo(position, fromPage);
           while (position.index < position.passages.length) {
-            await speakPassage(position.passages[position.index]!, position.language, () => {
-              if (!isStale()) setStatus("playing");
+            const current: Position = position;
+            const start = current.offset;
+            const spokenSpeed = speedRef.current;
+            isRestartingRef.current = false;
+            hasSpeechStartedRef.current = false;
+            await speakPassage(current.passages[current.index]!.slice(start), {
+              language: current.language,
+              rate: spokenSpeed ? speechRate(spokenSpeed) : undefined,
+              onStart: () => {
+                if (isStale()) return;
+                hasSpeechStartedRef.current = true;
+                setStatus("playing");
+                if (speedRef.current !== spokenSpeed) restartSpeech();
+              },
+              onWord: (charIndex) => {
+                if (!isStale()) current.offset = start + charIndex;
+              },
             });
             if (isStale()) return;
-            position.index += 1;
+            // Some iOS versions report a stop as a normal end, so the event cannot tell them apart.
+            if (isRestartingRef.current) continue;
+            current.index += 1;
+            current.offset = 0;
           }
           fromPage = position.page;
           position = await findReadablePage(run, fromPage + 1);
@@ -159,7 +200,7 @@ export const useReadAloud = ({
         fail("failed");
       }
     },
-    [fail, findReadablePage, latestRef, moveTo, stop],
+    [fail, findReadablePage, latestRef, moveTo, restartSpeech, stop],
   );
 
   const play = useCallback(() => {
@@ -168,6 +209,25 @@ export const useReadAloud = ({
     const canResume = position && (!follows || position.page === visiblePage);
     void readFrom(visiblePage, canResume ? position : null);
   }, [latestRef, readFrom]);
+
+  const changeSpeed = useCallback(() => {
+    const next = nextSpeed(speedRef.current ?? 1);
+    speedRef.current = next;
+    setSpeed(next);
+    setStoredReadAloudSpeed(next).catch(() => {});
+    // iOS reports no stop for speech that has not started. onStart applies the change then.
+    if (latestRef.current.status === "playing" && hasSpeechStartedRef.current) restartSpeech();
+  }, [latestRef, restartSpeech]);
+
+  useEffect(() => {
+    getStoredReadAloudSpeed()
+      .then((stored) => {
+        if (!stored) return;
+        speedRef.current = stored;
+        setSpeed(stored);
+      })
+      .catch(() => {});
+  }, []);
 
   const dismissProblem = useCallback(() => setProblem(null), []);
 
@@ -223,5 +283,5 @@ export const useReadAloud = ({
 
   useEffect(() => stop, [uri, stop]);
 
-  return { status, problem, readingPage, play, pause, stop, dismissProblem };
+  return { status, problem, readingPage, speed, play, pause, stop, changeSpeed, dismissProblem };
 };
