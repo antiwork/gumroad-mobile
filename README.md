@@ -1,3 +1,5 @@
+> **This repository moved.** The Gumroad mobile app now lives in [antiwork/gumroad](https://github.com/antiwork/gumroad) under [`mobile/`](https://github.com/antiwork/gumroad/tree/main/mobile). Open issues and pull requests there.
+
 # Gumroad Mobile
 
 [Gumroad](https://gumroad.com) is an e-commerce platform that enables creators to sell products directly to consumers. This repository contains source code for the Gumroad mobile application, built with [Expo](https://expo.dev).
