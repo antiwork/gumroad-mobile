@@ -78,6 +78,24 @@ index e9a1d16..af6fcec 100644
      @Override
      public void onPageChanged(int page, int numberOfPages) {
          // pdf lib page start from 0, convert it to our page (start from 1)
+diff --git a/node_modules/react-native-pdf/android/src/main/java/org/wonday/pdf/events/TopChangeEvent.java b/node_modules/react-native-pdf/android/src/main/java/org/wonday/pdf/events/TopChangeEvent.java
+index 417b08b..5e023f3 100644
+--- a/node_modules/react-native-pdf/android/src/main/java/org/wonday/pdf/events/TopChangeEvent.java
++++ b/node_modules/react-native-pdf/android/src/main/java/org/wonday/pdf/events/TopChangeEvent.java
+@@ -18,6 +18,13 @@ public class TopChangeEvent extends Event<TopChangeEvent> {
+         return "topChange";
+     }
+ 
++    // Every PdfView message ("loadComplete", "pageChanged", ...) shares this event name, so
++    // coalescing would let a later message silently replace one JS has not read yet.
++    @Override
++    public boolean canCoalesce() {
++        return false;
++    }
++
+     @Nullable
+     @Override
+     protected WritableMap getEventData() {
 diff --git a/node_modules/react-native-pdf/ios/RNPDFPdf/RNPDFPdfView.mm b/node_modules/react-native-pdf/ios/RNPDFPdf/RNPDFPdfView.mm
 index de46c98..ddc97f2 100644
 --- a/node_modules/react-native-pdf/ios/RNPDFPdf/RNPDFPdfView.mm
