@@ -65,6 +65,20 @@ jest.mock("@/components/mini-audio-player", () => ({
   MiniAudioPlayer: () => null,
 }));
 
+jest.mock("@/modules/pdf-text", () => ({
+  startSpeechAudio: jest.fn(async () => {}),
+  endSpeechAudio: jest.fn(async () => {}),
+  addSpeechAudioLostListener: jest.fn(() => ({ remove: jest.fn() })),
+}));
+
+jest.mock("expo-speech", () => ({ speak: jest.fn(), stop: jest.fn(async () => {}) }));
+
+jest.mock("react-native-track-player", () => ({
+  __esModule: true,
+  default: { pause: jest.fn(async () => {}), addEventListener: jest.fn(() => ({ remove: jest.fn() })) },
+  Event: { PlaybackPlayWhenReadyChanged: "playback-play-when-ready-changed" },
+}));
+
 jest.mock("@/components/content-page-nav", () => ({
   ContentPageNav: () => null,
 }));
@@ -635,5 +649,60 @@ describe("DownloadScreen stall recovery", () => {
       "Purchase WebView stalled, reloading once",
       expect.anything(),
     );
+  });
+
+  describe("reading a book aloud", () => {
+    const send = (message: object) =>
+      act(async () => {
+        await screen
+          .getByTestId("purchase-webview")
+          .props.onMessage({ nativeEvent: { data: JSON.stringify(message) } });
+      });
+    const openReader = () => send({ type: "epubReaderState", payload: { section: 2, sectionCount: 9 } });
+
+    beforeEach(() => {
+      mockUsePurchase.mockReturnValue({
+        purchase_id: "purchase-1",
+        url_redirect_external_id: "redirect-1",
+        file_data: [{ id: "aud1", filegroup: "audio", name: "Chapter one" }],
+      });
+    });
+
+    it("offers the controls only while the book reader is open", async () => {
+      render(<DownloadScreen />);
+      expect(screen.queryByLabelText("Read aloud")).toBeNull();
+      expect(screen.getByLabelText("1 audio files")).toBeTruthy();
+
+      await openReader();
+      expect(screen.getByLabelText("Read aloud")).toBeTruthy();
+      expect(screen.queryByLabelText("1 audio files")).toBeNull();
+
+      await send({ type: "epubReaderState", payload: null });
+      expect(screen.queryByLabelText("Read aloud")).toBeNull();
+      expect(screen.getByLabelText("1 audio files")).toBeTruthy();
+    });
+
+    it("removes the controls when the web view loads another page", async () => {
+      render(<DownloadScreen />);
+      await openReader();
+      act(() => screen.getByTestId("purchase-webview").props.onLoadStart());
+      expect(screen.queryByLabelText("Read aloud")).toBeNull();
+    });
+
+    it("keeps the text of the book out of the logs", async () => {
+      const info = jest.spyOn(console, "info").mockImplementation(() => undefined);
+      render(<DownloadScreen />);
+      await send({
+        type: "epubText",
+        payload: {
+          requestId: "1",
+          section: 1,
+          blocks: [{ index: 0, offset: 0, text: "Private words" }],
+          language: null,
+        },
+      });
+      expect(info).not.toHaveBeenCalled();
+      info.mockRestore();
+    });
   });
 });

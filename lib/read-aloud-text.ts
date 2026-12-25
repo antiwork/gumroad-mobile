@@ -26,7 +26,7 @@ export const toPassages = (pageText: string): string[] => {
   for (const sentence of text.split(SENTENCE_BREAK).filter(Boolean).flatMap(splitLongSentence)) {
     const previous = passages.at(-1);
     if (previous && previous.length < MIN_PASSAGE_LENGTH && previous.length + sentence.length < MAX_PASSAGE_LENGTH) {
-      passages[passages.length - 1] = `${previous} ${sentence}`;
+      passages[passages.length - 1] = previous + (/[。！？]$/.test(previous) ? "" : " ") + sentence;
     } else {
       passages.push(sentence);
     }

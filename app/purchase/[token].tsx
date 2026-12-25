@@ -7,8 +7,10 @@ import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Screen } from "@/components/ui/screen";
 import { Text } from "@/components/ui/text";
+import { ReadAloudControls } from "@/components/read-aloud-controls";
 import { useAddRecentPurchase } from "@/components/library/use-recent-products";
 import { useAudioPlayerSync } from "@/components/use-audio-player-sync";
+import { useEpubReadAloud } from "@/components/use-epub-read-aloud";
 import { assertDefined } from "@/lib/assert";
 import { orderAudioFilesForPlayback } from "@/lib/audio-playlist";
 import { productFileDownloadUrl } from "@/lib/download-url";
@@ -89,6 +91,7 @@ export default function DownloadScreen() {
   } = useWebViewSession(buildPurchaseUrl);
 
   const { pauseAudio, playAudio, activeResourceId, isPlaying } = useAudioPlayerSync(webViewRef);
+  const epubReadAloud = useEpubReadAloud(webViewRef);
   const { bottom } = useSafeAreaInsets();
   const audioFiles = purchase?.file_data?.filter((file) => file.filegroup === "audio") ?? [];
   const audioFileNames = useMemo(
@@ -224,6 +227,7 @@ export default function DownloadScreen() {
     const data = event.nativeEvent.data;
     try {
       const message = JSON.parse(data) as ClickMessage | TocDataMessage;
+      if (epubReadAloud.handleMessage(message)) return;
       console.info("WebView message received:", message);
 
       if (message.type === "tocData") {
@@ -349,6 +353,7 @@ export default function DownloadScreen() {
           )
             safeOpenURL(targetUrl);
         }}
+        onLoadStart={epubReadAloud.reset}
         onLoad={(event) => {
           webViewLoadedRef.current = true;
           handleSessionLoad({ token: accessToken, url: event.nativeEvent.url });
@@ -378,7 +383,7 @@ export default function DownloadScreen() {
           </Button>
         </View>
       ) : null}
-      {showAudioFiles ? (
+      {showAudioFiles && !epubReadAloud.isReaderOpen ? (
         <PurchaseAudioFiles
           files={audioFiles.map((file, index) => ({ id: file.id, name: audioFileNames[index] }))}
           onPlay={(id) => {
@@ -388,9 +393,22 @@ export default function DownloadScreen() {
         />
       ) : null}
       <View className="bg-body-bg">
+        {epubReadAloud.isReaderOpen ? (
+          <ReadAloudControls
+            variant="bar"
+            status={epubReadAloud.status}
+            problem={epubReadAloud.problem}
+            speed={epubReadAloud.speed}
+            onPlay={epubReadAloud.play}
+            onPause={epubReadAloud.pause}
+            onStop={epubReadAloud.stop}
+            onChangeSpeed={epubReadAloud.changeSpeed}
+            onDismissProblem={epubReadAloud.dismissProblem}
+          />
+        ) : null}
         <MiniAudioPlayer />
       </View>
-      {tocPages.length > 0 && (
+      {tocPages.length > 0 && !epubReadAloud.isReaderOpen && (
         <ContentPageNav pages={tocPages} activePageIndex={activePageIndex} onPageChange={handleNativePageChange} />
       )}
       <View style={{ paddingBottom: bottom }} />

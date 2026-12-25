@@ -22,7 +22,13 @@ const SPEECH_START_TIMEOUT_MS = 30_000;
 
 export type ReadAloudStatus = "idle" | "loading" | "playing" | "paused";
 export type ReadAloudProblem = "no-text" | "failed";
-type Position = { page: number; passages: string[]; index: number; offset: number; language?: string };
+export type ReadablePage = { passages: string[]; language?: string };
+type Position = ReadablePage & { page: number; index: number; offset: number };
+
+const readPdfPage = async (uri: string, page: number): Promise<ReadablePage> => {
+  const { text, language } = await extractPageText(uri, page - 1);
+  return { passages: toPassages(text), language: language ?? undefined };
+};
 
 // iOS reports no error when speech never starts.
 const speakPassage = (
@@ -52,12 +58,16 @@ export const useReadAloud = ({
   totalPages,
   followsPageTurns,
   onPageChange,
+  readPage = readPdfPage,
+  onProgress,
 }: {
   uri: string | null;
   currentPage: number;
   totalPages: number;
   followsPageTurns: boolean;
   onPageChange: (page: number) => void;
+  readPage?: (uri: string, page: number, options: { fromVisiblePlace: boolean }) => Promise<ReadablePage>;
+  onProgress?: (progress: { page: number; passageIndex: number; offset: number }) => void;
 }) => {
   const [status, setStatus] = useState<ReadAloudStatus>("idle");
   const [problem, setProblem] = useState<ReadAloudProblem | null>(null);
@@ -71,7 +81,17 @@ export const useReadAloud = ({
   const positionRef = useRef<Position | null>(null);
   const ownsAudioRef = useRef(false);
   const isReaderTurningRef = useRef(false);
-  const latestRef = useRefToLatest({ uri, currentPage, totalPages, followsPageTurns, onPageChange, status });
+  const readerMovedTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const latestRef = useRefToLatest({
+    uri,
+    currentPage,
+    totalPages,
+    followsPageTurns,
+    onPageChange,
+    readPage,
+    onProgress,
+    status,
+  });
   const isActive = status === "loading" || status === "playing";
 
   const silence = useCallback(() => {
@@ -107,13 +127,12 @@ export const useReadAloud = ({
   );
 
   const findReadablePage = useCallback(
-    async (run: number, startPage: number): Promise<Position | null> => {
-      const { uri: fileUri, totalPages: pageCount } = latestRef.current;
+    async (run: number, startPage: number, fromVisiblePlace: boolean): Promise<Position | null> => {
+      const { uri: fileUri, totalPages: pageCount, readPage: read } = latestRef.current;
       const lastPage = Math.min(pageCount, startPage + MAX_BLANK_PAGES);
       for (let page = startPage; fileUri && page <= lastPage && run === runRef.current; page++) {
-        const { text, language } = await extractPageText(fileUri, page - 1);
-        const passages = toPassages(text);
-        if (passages.length > 0) return { page, passages, index: 0, offset: 0, language: language ?? undefined };
+        const readable = await read(fileUri, page, { fromVisiblePlace: fromVisiblePlace && page === startPage });
+        if (readable.passages.length > 0) return { ...readable, page, index: 0, offset: 0 };
       }
       return null;
     },
@@ -146,13 +165,13 @@ export const useReadAloud = ({
       try {
         await Speech.stop();
         let fromPage = resumeFrom?.page ?? page;
-        let position = resumeFrom ?? (await findReadablePage(run, fromPage));
+        let position = resumeFrom ?? (await findReadablePage(run, fromPage, true));
         // The reader may turn the page while its text loads.
         while (!resumeFrom && !isStale() && latestRef.current.followsPageTurns) {
           const { currentPage: visiblePage } = latestRef.current;
           if (visiblePage === fromPage) break;
           fromPage = visiblePage;
-          position = await findReadablePage(run, fromPage);
+          position = await findReadablePage(run, fromPage, true);
         }
         if (isStale()) return;
         if (!position) {
@@ -169,6 +188,12 @@ export const useReadAloud = ({
             const current: Position = position;
             const start = current.offset;
             const spokenSpeed = speedRef.current;
+            const reportProgress = () =>
+              latestRef.current.onProgress?.({
+                page: current.page,
+                passageIndex: current.index,
+                offset: current.offset,
+              });
             isRestartingRef.current = false;
             hasSpeechStartedRef.current = false;
             await speakPassage(current.passages[current.index]!.slice(start), {
@@ -178,10 +203,13 @@ export const useReadAloud = ({
                 if (isStale()) return;
                 hasSpeechStartedRef.current = true;
                 setStatus("playing");
+                reportProgress();
                 if (speedRef.current !== spokenSpeed) restartSpeech();
               },
               onWord: (charIndex) => {
-                if (!isStale()) current.offset = start + charIndex;
+                if (isStale()) return;
+                current.offset = start + charIndex;
+                reportProgress();
               },
             });
             if (isStale()) return;
@@ -191,7 +219,7 @@ export const useReadAloud = ({
             current.offset = 0;
           }
           fromPage = position.page;
-          position = await findReadablePage(run, fromPage + 1);
+          position = await findReadablePage(run, fromPage + 1, false);
         }
         if (!isStale()) stop();
       } catch (error) {
@@ -209,6 +237,17 @@ export const useReadAloud = ({
     const canResume = position && (!follows || position.page === visiblePage);
     void readFrom(visiblePage, canResume ? position : null);
   }, [latestRef, readFrom]);
+
+  const readerMoved = useCallback(() => {
+    positionRef.current = null;
+    clearTimeout(readerMovedTimerRef.current);
+    readerMovedTimerRef.current = setTimeout(() => {
+      const { status: currentStatus, currentPage: visiblePage } = latestRef.current;
+      if (currentStatus === "playing" || currentStatus === "loading") void readFrom(visiblePage);
+    }, PAGE_TURN_SETTLE_MS);
+  }, [latestRef, readFrom]);
+
+  useEffect(() => () => clearTimeout(readerMovedTimerRef.current), []);
 
   const changeSpeed = useCallback(() => {
     const next = nextSpeed(speedRef.current ?? 1);
@@ -283,5 +322,5 @@ export const useReadAloud = ({
 
   useEffect(() => stop, [uri, stop]);
 
-  return { status, problem, readingPage, speed, play, pause, stop, changeSpeed, dismissProblem };
+  return { status, problem, readingPage, speed, play, pause, stop, changeSpeed, dismissProblem, readerMoved };
 };

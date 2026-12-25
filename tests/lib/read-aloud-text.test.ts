@@ -31,4 +31,10 @@ describe("toPassages", () => {
     expect(toPassages(spaced).join(" ")).toBe(spaced);
     expect(toPassages("字".repeat(5000)).join("")).toBe("字".repeat(5000));
   });
+
+  it("keeps passages findable in text that has no spaces between sentences", () => {
+    const text = "これは短い文です。次の文も短いです。".repeat(30);
+    expect(toPassages(text).length).toBeGreaterThan(1);
+    expect(toPassages(text).join("")).toBe(text);
+  });
 });

@@ -39,6 +39,10 @@ class PdfTextModule : Module() {
       }
     }
 
+    AsyncFunction("detectLanguage") Coroutine { text: String ->
+      withContext(Dispatchers.IO) { detectLanguage(text) }
+    }
+
     // The speech engine takes no audio focus, so it would talk over calls and other apps.
     AsyncFunction("startSpeechAudio") {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
